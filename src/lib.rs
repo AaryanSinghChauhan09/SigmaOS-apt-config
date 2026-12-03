@@ -1,6 +1,6 @@
 //! SigmaOS-apt-config — apt.conf-style scoped configuration store.
 //!
-//! Inspired by Debian's `apt-config`: parses the `apt.conf` configuration
+//! SigmaOS-native component's `apt-config`: parses the `apt.conf` configuration
 //! language — scoped keys joined by `::`, `//` comments, quoted or bare
 //! values, and `{ item; item; };` list blocks — into a flat map, and supports
 //! `get`/`set`/`dump`. This is the mechanism half of apt configuration; policy
