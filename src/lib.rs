@@ -90,7 +90,11 @@ impl Config {
             Some((k, r)) => (k.trim(), r.trim()),
             None => return Err(ComponentError::Malformed(stmt.to_string())),
         };
-        if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '-' || c == '_') {
+        if key.is_empty()
+            || !key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '-' || c == '_')
+        {
             return Err(ComponentError::Malformed(stmt.to_string()));
         }
         if rest.is_empty() {
@@ -116,7 +120,8 @@ impl Config {
 
     /// Set a scalar value.
     pub fn set(&mut self, key: &str, value: &str) {
-        self.map.insert(key.to_string(), Value::Scalar(value.to_string()));
+        self.map
+            .insert(key.to_string(), Value::Scalar(value.to_string()));
     }
 
     /// Set a list value.
@@ -164,7 +169,7 @@ fn parse_value(rest: &str) -> ComponentResult<Value> {
         let inner = rest
             .strip_prefix('{')
             .and_then(|s| s.strip_suffix('}'))
-            .ok_or_else(|| ComponentError::UnterminatedList)?;
+            .ok_or(ComponentError::UnterminatedList)?;
         let mut items = Vec::new();
         for part in inner.split(';') {
             let p = part.trim().trim_matches('"').trim();
@@ -192,7 +197,10 @@ mod tests {
     #[test]
     fn parses_scoped_keys() {
         let c = Config::parse(SAMPLE).unwrap();
-        assert_eq!(c.get_str("Dir::Etc::SourceList"), Some("/etc/apt/sources.list"));
+        assert_eq!(
+            c.get_str("Dir::Etc::SourceList"),
+            Some("/etc/apt/sources.list")
+        );
         assert_eq!(c.get_str("APT::Keep-Downloaded-Packages"), Some("true"));
         assert_eq!(c.get_str("Debug::NoLocking"), Some("1"));
     }
