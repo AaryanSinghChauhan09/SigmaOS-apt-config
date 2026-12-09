@@ -8,10 +8,10 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-apt-config
 - **Description:** apt.conf-style scoped config parser (Dir::Etc:: keys, lists, comments) with get/set/dump.
-- **Implementation:** Rust crate — 2 source file(s), ~373 LOC
+- **Implementation:** Rust crate — 2 source file(s), ~404 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 2
-- **Last commit:** docs: add AI-AGENT-STATUS.md (generated component status + agent rules) (9 hours ago)
+- **Last commit:** apt-config: don't treat '//' inside quoted values as comments (2 hours ago)
 - **Working tree:** clean
 
 ## Connection status
