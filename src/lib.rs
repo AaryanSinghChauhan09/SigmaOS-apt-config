@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::Path;
 
 /// Errors raised by this component.
 #[derive(Debug, thiserror::Error)]
@@ -74,46 +75,65 @@ impl Config {
         Self::default()
     }
 
-    /// Parse `apt.conf` text into a `Config`.
+    /// Parse `apt.conf` text into a `Config`. Supports the full apt.conf
+    /// grammar: `Key "value";`, `Key "v";` inside nested `{ ... };` scope
+    /// blocks, and `{ "a"; "b"; };` list blocks. `//` comments are stripped
+    /// outside quoted strings.
     pub fn parse(input: &str) -> ComponentResult<Self> {
+        let toks = tokenize(input);
         let mut cfg = Config::new();
-        // Strip `//` comments, but not inside quoted strings — values like
-        // `Acquire::http::Proxy "http://proxy:8080";` contain `//`.
-        for raw in input.lines() {
-            let line = strip_comment(raw).trim();
-            if line.is_empty() {
-                continue;
-            }
-            cfg.parse_line(line)?;
-        }
+        let mut pos = 0usize;
+        parse_scope(&toks, &mut pos, "", &mut cfg)?;
         Ok(cfg)
     }
 
-    fn parse_line(&mut self, line: &str) -> ComponentResult<()> {
-        // Split at the first `;` that is not inside quotes/braces is complex;
-        // apt.conf statements end with `;`. Find the trailing `;`.
-        let stmt = line.strip_suffix(';').unwrap_or(line).trim();
-        if stmt.is_empty() {
-            return Ok(());
+    /// Merge `other` into `self` with apt's conf.d semantics: scalars are
+    /// overwritten by the later file, while list values append (real apt
+    /// concatenates `{ ... };` items across `Dir::Etc::Parts` files).
+    pub fn merge(&mut self, other: Config) {
+        for (k, v) in other.map {
+            match (self.map.get_mut(&k), v) {
+                (Some(Value::List(dst)), Value::List(src)) => dst.extend(src),
+                (_, v) => {
+                    self.map.insert(k.clone(), v);
+                    if let Some(name) = other.names.get(&k) {
+                        self.names.insert(k, name.clone());
+                    }
+                }
+            }
         }
-        // Key is everything up to the first whitespace.
-        let (key, rest) = match stmt.split_once(char::is_whitespace) {
-            Some((k, r)) => (k.trim(), r.trim()),
-            None => return Err(ComponentError::Malformed(stmt.to_string())),
-        };
-        if key.is_empty()
-            || !key
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '-' || c == '_')
-        {
-            return Err(ComponentError::Malformed(stmt.to_string()));
+    }
+
+    /// Load and merge a whole apt config tree the way apt does:
+    /// `main` file first, then `*.conf` parts in lexical order.
+    /// Missing files are skipped; unreadable files error.
+    pub fn load_tree(main: impl AsRef<Path>, parts_dir: impl AsRef<Path>) -> ComponentResult<Self> {
+        let mut cfg = Config::new();
+        let main = main.as_ref();
+        if main.is_file() {
+            cfg.merge(Config::parse(&std::fs::read_to_string(main).map_err(
+                |_| ComponentError::Malformed(format!("cannot read {}", main.display())),
+            )?)?);
         }
-        if rest.is_empty() {
-            return Err(ComponentError::Malformed(stmt.to_string()));
+        let dir = parts_dir.as_ref();
+        if dir.is_dir() {
+            let mut names: Vec<_> = std::fs::read_dir(dir)
+                .map_err(|_| ComponentError::Malformed(format!("cannot read {}", dir.display())))?
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".conf"))
+                .collect();
+            names.sort();
+            for n in names {
+                let p = dir.join(&n);
+                if p.is_file() {
+                    cfg.merge(Config::parse(&std::fs::read_to_string(&p).map_err(
+                        |_| ComponentError::Malformed(format!("cannot read {}", p.display())),
+                    )?)?);
+                }
+            }
         }
-        let value = parse_value(rest)?;
-        self.put(key, value);
-        Ok(())
+        Ok(cfg)
     }
 
     fn put(&mut self, key: &str, value: Value) {
@@ -182,46 +202,185 @@ impl Config {
     }
 }
 
-/// Remove a `//` comment from a line, honoring double-quoted strings.
-fn strip_comment(line: &str) -> &str {
-    let mut in_quote = false;
-    let bytes = line.as_bytes();
-    let mut i = 0;
-    while i + 1 < bytes.len() {
-        match bytes[i] {
-            b'"' => in_quote = !in_quote,
-            b'/' if bytes[i + 1] == b'/' && !in_quote => return &line[..i],
-            _ => {}
-        }
-        i += 1;
-    }
-    line
+// ---------------------------------------------------------------------------
+// Tokenizer + recursive-descent parser for the apt.conf grammar.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Tok {
+    /// Bare word / scoped key (`Dir::Etc::SourceList`, `true`, `8080`).
+    Word(String),
+    /// Double-quoted string content.
+    Str(String),
+    /// `{`, `}`, or `;`.
+    Sym(char),
 }
 
-fn parse_value(rest: &str) -> ComponentResult<Value> {
-    let rest = rest.trim();
-    if rest.starts_with('{') {
-        // List block: { "a"; "b"; } or { a; b; }
-        let inner = rest
-            .strip_prefix('{')
-            .and_then(|s| s.strip_suffix('}'))
-            .ok_or(ComponentError::UnterminatedList)?;
-        let mut items = Vec::new();
-        for part in inner.split(';') {
-            let p = part.trim().trim_matches('"').trim();
-            if !p.is_empty() {
-                items.push(p.to_string());
+/// Tokenize apt.conf text: `//` comments outside quotes, `"..."` strings
+/// (with `\"`/`\\` escapes), `{ } ;` punctuation, whitespace-separated
+/// words.
+fn tokenize(input: &str) -> Vec<Tok> {
+    let mut toks = Vec::new();
+    let b = input.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() {
+        let c = b[i] as char;
+        match c {
+            c if c.is_whitespace() => i += 1,
+            '/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            '{' | '}' | ';' => {
+                toks.push(Tok::Sym(c));
+                i += 1;
+            }
+            '"' => {
+                i += 1;
+                let mut s = String::new();
+                while i < b.len() && b[i] != b'"' {
+                    if b[i] == b'\\' && i + 1 < b.len() {
+                        i += 1;
+                    }
+                    s.push(b[i] as char);
+                    i += 1;
+                }
+                i += 1; // closing quote (or EOF)
+                toks.push(Tok::Str(s));
+            }
+            _ => {
+                let start = i;
+                while i < b.len() {
+                    let c = b[i] as char;
+                    if c.is_whitespace()
+                        || matches!(c, '{' | '}' | ';' | '"')
+                        || (c == '/' && b.get(i + 1) == Some(&b'/'))
+                    {
+                        break;
+                    }
+                    i += 1;
+                }
+                toks.push(Tok::Word(input[start..i].to_string()));
             }
         }
-        return Ok(Value::List(items));
     }
-    // Scalar: strip surrounding quotes if present.
-    let scalar = if rest.starts_with('"') && rest.ends_with('"') && rest.len() >= 2 {
-        rest[1..rest.len() - 1].to_string()
+    toks
+}
+
+/// Parse a scope's contents until `}` or EOF, prefixing keys with
+/// `prefix` (`Dir::Etc` style, `::`-joined, empty at top level).
+fn parse_scope(
+    toks: &[Tok],
+    pos: &mut usize,
+    prefix: &str,
+    cfg: &mut Config,
+) -> ComponentResult<()> {
+    while *pos < toks.len() {
+        match &toks[*pos] {
+            Tok::Sym('}') => {
+                *pos += 1;
+                return Ok(());
+            }
+            Tok::Sym(_) => {
+                *pos += 1;
+            }
+            Tok::Str(_) => {
+                return Err(ComponentError::Malformed("bare string".into()));
+            }
+            Tok::Word(key) => {
+                let key = key.clone();
+                *pos += 1;
+                match toks.get(*pos) {
+                    Some(Tok::Sym('{')) => {
+                        *pos += 1;
+                        if is_list_block(toks, *pos) {
+                            let items = parse_list(toks, pos)?;
+                            let full = join_key(prefix, &key);
+                            cfg.put(&full, Value::List(items));
+                        } else {
+                            let full = join_key(prefix, &key);
+                            parse_scope(toks, pos, &full, cfg)?;
+                        }
+                    }
+                    Some(Tok::Str(_)) | Some(Tok::Word(_)) => {
+                        let v = match toks.get(*pos) {
+                            Some(Tok::Str(s)) => {
+                                *pos += 1;
+                                Value::Scalar(s.clone())
+                            }
+                            Some(Tok::Word(w)) => {
+                                *pos += 1;
+                                Value::Scalar(w.clone())
+                            }
+                            _ => unreachable!(),
+                        };
+                        expect_semi(toks, pos)?;
+                        let full = join_key(prefix, &key);
+                        cfg.put(&full, v);
+                    }
+                    _ => return Err(ComponentError::Malformed(key)),
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether the tokens starting at `pos` (just after `{`) form a list
+/// block: items are `value ;` pairs until the matching `}`.
+fn is_list_block(toks: &[Tok], pos: usize) -> bool {
+    match toks.get(pos) {
+        // `{ "a"; ... }` or `{ foo; ... }` — a value token followed by `;`
+        Some(Tok::Str(_)) => matches!(toks.get(pos + 1), Some(Tok::Sym(';'))),
+        Some(Tok::Word(_)) => matches!(toks.get(pos + 1), Some(Tok::Sym(';'))),
+        _ => false,
+    }
+}
+
+/// Parse `{ item; item; ... }` — caller already consumed `{`.
+fn parse_list(toks: &[Tok], pos: &mut usize) -> ComponentResult<Vec<String>> {
+    let mut items = Vec::new();
+    loop {
+        match toks.get(*pos) {
+            Some(Tok::Sym('}')) => {
+                *pos += 1;
+                return Ok(items);
+            }
+            Some(Tok::Sym(';')) => {
+                *pos += 1;
+            }
+            Some(Tok::Str(s)) => {
+                items.push(s.clone());
+                *pos += 1;
+                expect_semi(toks, pos)?;
+            }
+            Some(Tok::Word(w)) => {
+                items.push(w.clone());
+                *pos += 1;
+                expect_semi(toks, pos)?;
+            }
+            _ => return Err(ComponentError::UnterminatedList),
+        }
+    }
+}
+
+fn expect_semi(toks: &[Tok], pos: &mut usize) -> ComponentResult<()> {
+    match toks.get(*pos) {
+        Some(Tok::Sym(';')) => {
+            *pos += 1;
+            Ok(())
+        }
+        _ => Err(ComponentError::Malformed("expected ';'".into())),
+    }
+}
+
+fn join_key(prefix: &str, key: &str) -> String {
+    if prefix.is_empty() {
+        key.to_string()
     } else {
-        rest.to_string()
-    };
-    Ok(Value::Scalar(scalar))
+        format!("{}::{}", prefix, key)
+    }
 }
 
 #[cfg(test)]
@@ -306,5 +465,66 @@ mod tests {
     #[test]
     fn malformed_line_errors() {
         assert!(Config::parse("justkey\n").is_err());
+    }
+
+    #[test]
+    fn nested_scope_blocks() {
+        let c = Config::parse(
+            "Acquire {\n http { Proxy \"http://p:3128\"; Timeout \"30\"; };\n \
+             https { Proxy \"DIRECT\"; };\n};\n",
+        )
+        .unwrap();
+        assert_eq!(c.get_str("Acquire::http::Proxy"), Some("http://p:3128"));
+        assert_eq!(c.get_str("Acquire::http::Timeout"), Some("30"));
+        assert_eq!(c.get_str("Acquire::https::Proxy"), Some("DIRECT"));
+    }
+
+    #[test]
+    fn merge_appends_lists_overrides_scalars() {
+        let mut a = Config::parse("K::L { \"a\"; };\nK::S \"one\";\n").unwrap();
+        let b = Config::parse("K::L { \"b\"; };\nK::S \"two\";\nK::N 1;\n").unwrap();
+        a.merge(b);
+        match a.get("K::L") {
+            Some(Value::List(items)) => assert_eq!(items, &vec!["a", "b"]),
+            other => panic!("expected list, got {:?}", other),
+        }
+        assert_eq!(a.get_str("K::S"), Some("two"));
+        assert_eq!(a.get_str("K::N"), Some("1"));
+    }
+
+    #[test]
+    fn load_tree_orders_parts() {
+        let dir = std::env::temp_dir().join(format!("aptcfg-{}", std::process::id()));
+        let parts = dir.join("apt.conf.d");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&parts).unwrap();
+        std::fs::write(dir.join("apt.conf"), "K::V \"main\";\n").unwrap();
+        std::fs::write(
+            parts.join("00-base.conf"),
+            "K::V \"base\";\nK::L { \"x\"; };\n",
+        )
+        .unwrap();
+        std::fs::write(
+            parts.join("10-extra.conf"),
+            "K::V \"extra\";\nK::L { \"y\"; };\n",
+        )
+        .unwrap();
+        std::fs::write(parts.join("ignore.txt"), "K::V \"no\";\n").unwrap();
+
+        let c = Config::load_tree(dir.join("apt.conf"), &parts).unwrap();
+        assert_eq!(c.get_str("K::V"), Some("extra"));
+        match c.get("K::L") {
+            Some(Value::List(items)) => assert_eq!(items, &vec!["x", "y"]),
+            other => panic!("expected list, got {:?}", other),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scope_block_dump_roundtrip() {
+        let c = Config::parse("A { B \"x\"; C { D 1; }; };\n").unwrap();
+        assert_eq!(c.get_str("A::B"), Some("x"));
+        assert_eq!(c.get_str("A::C::D"), Some("1"));
+        assert!(c.dump().contains("A::C::D"));
     }
 }
