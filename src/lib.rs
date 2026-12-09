@@ -67,9 +67,10 @@ impl Config {
     /// Parse `apt.conf` text into a `Config`.
     pub fn parse(input: &str) -> ComponentResult<Self> {
         let mut cfg = Config::new();
-        // Strip `//` comments line-wise (apt.conf has no block comments).
+        // Strip `//` comments, but not inside quoted strings — values like
+        // `Acquire::http::Proxy "http://proxy:8080";` contain `//`.
         for raw in input.lines() {
-            let line = raw.split("//").next().unwrap_or("").trim();
+            let line = strip_comment(raw).trim();
             if line.is_empty() {
                 continue;
             }
@@ -162,6 +163,22 @@ impl Config {
     }
 }
 
+/// Remove a `//` comment from a line, honoring double-quoted strings.
+fn strip_comment(line: &str) -> &str {
+    let mut in_quote = false;
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        match bytes[i] {
+            b'"' => in_quote = !in_quote,
+            b'/' if bytes[i + 1] == b'/' && !in_quote => return &line[..i],
+            _ => {}
+        }
+        i += 1;
+    }
+    line
+}
+
 fn parse_value(rest: &str) -> ComponentResult<Value> {
     let rest = rest.trim();
     if rest.starts_with('{') {
@@ -237,6 +254,20 @@ mod tests {
         let c = Config::parse("B::Two 2;\nA::One 1;\n").unwrap();
         let d = c.dump();
         assert!(d.find("A::One").unwrap() < d.find("B::Two").unwrap());
+    }
+
+    #[test]
+    fn quoted_url_survives_comment_strip() {
+        // Arrange — '//' inside a quoted value must not start a comment
+        let c =
+            Config::parse("Acquire::http::Proxy \"http://proxy.local:8080\";\n// real comment\n")
+                .unwrap();
+        // Act & Assert
+        assert_eq!(
+            c.get_str("Acquire::http::Proxy"),
+            Some("http://proxy.local:8080")
+        );
+        assert_eq!(c.len(), 1);
     }
 
     #[test]
