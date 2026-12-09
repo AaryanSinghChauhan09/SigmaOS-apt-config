@@ -52,10 +52,20 @@ impl fmt::Display for Value {
 }
 
 /// Flat map of scoped config key → value. Keys use the `::` separator
-/// (`Dir::Etc::SourceList`). `BTreeMap` keeps `dump` output deterministic.
+/// (`Dir::Etc::SourceList`). Lookups are case-insensitive like real
+/// apt (`dir::etc::sourceparts` finds `Dir::Etc::sourceparts`); the
+/// first-seen spelling is preserved for `dump`. `BTreeMap` keeps
+/// `dump` output deterministic.
 #[derive(Debug, Default)]
 pub struct Config {
+    /// lowercase key → value
     map: BTreeMap<String, Value>,
+    /// lowercase key → display spelling
+    names: BTreeMap<String, String>,
+}
+
+fn canon(key: &str) -> String {
+    key.to_ascii_lowercase()
 }
 
 impl Config {
@@ -102,18 +112,26 @@ impl Config {
             return Err(ComponentError::Malformed(stmt.to_string()));
         }
         let value = parse_value(rest)?;
-        self.map.insert(key.to_string(), value);
+        self.put(key, value);
         Ok(())
     }
 
-    /// Get a value by scoped key.
+    fn put(&mut self, key: &str, value: Value) {
+        let k = canon(key);
+        self.names
+            .entry(k.clone())
+            .or_insert_with(|| key.to_string());
+        self.map.insert(k, value);
+    }
+
+    /// Get a value by scoped key (case-insensitive).
     pub fn get(&self, key: &str) -> Option<&Value> {
-        self.map.get(key)
+        self.map.get(&canon(key))
     }
 
     /// Get a scalar value as `&str` (empty for lists).
     pub fn get_str(&self, key: &str) -> Option<&str> {
-        match self.map.get(key) {
+        match self.map.get(&canon(key)) {
             Some(Value::Scalar(s)) => Some(s.as_str()),
             _ => None,
         }
@@ -121,18 +139,19 @@ impl Config {
 
     /// Set a scalar value.
     pub fn set(&mut self, key: &str, value: &str) {
-        self.map
-            .insert(key.to_string(), Value::Scalar(value.to_string()));
+        self.put(key, Value::Scalar(value.to_string()));
     }
 
     /// Set a list value.
     pub fn set_list(&mut self, key: &str, items: Vec<String>) {
-        self.map.insert(key.to_string(), Value::List(items));
+        self.put(key, Value::List(items));
     }
 
-    /// Remove a key.
+    /// Remove a key (case-insensitive).
     pub fn remove(&mut self, key: &str) -> Option<Value> {
-        self.map.remove(key)
+        let k = canon(key);
+        self.names.remove(&k);
+        self.map.remove(&k)
     }
 
     /// Number of keys.
@@ -145,16 +164,16 @@ impl Config {
         self.map.is_empty()
     }
 
-    /// All keys in sorted order.
+    /// All keys in sorted order (display spelling preserved).
     pub fn keys(&self) -> impl Iterator<Item = &str> {
-        self.map.keys().map(String::as_str)
+        self.names.values().map(String::as_str)
     }
 
     /// Render back to apt.conf text (sorted by key for determinism).
     pub fn dump(&self) -> String {
         let mut out = String::new();
         for (k, v) in &self.map {
-            out.push_str(k);
+            out.push_str(self.names.get(k).map(String::as_str).unwrap_or(k));
             out.push(' ');
             out.push_str(&v.to_string());
             out.push_str(";\n");
@@ -268,6 +287,20 @@ mod tests {
             Some("http://proxy.local:8080")
         );
         assert_eq!(c.len(), 1);
+    }
+
+    #[test]
+    fn keys_are_case_insensitive() {
+        // real apt-config: dir::etc::sourceparts finds Dir::Etc::sourceparts
+        let c = Config::parse("Dir::Etc::SourceParts \"/x\";\n").unwrap();
+        assert_eq!(c.get_str("dir::etc::sourceparts"), Some("/x"));
+        assert_eq!(c.get_str("DIR::ETC::SOURCEPARTS"), Some("/x"));
+        // dump preserves the stored spelling
+        assert!(c.dump().contains("Dir::Etc::SourceParts"));
+        // remove is case-insensitive too
+        let mut c2 = c;
+        assert!(c2.remove("DIR::ETC::SOURCEPARTS").is_some());
+        assert!(c2.is_empty());
     }
 
     #[test]
