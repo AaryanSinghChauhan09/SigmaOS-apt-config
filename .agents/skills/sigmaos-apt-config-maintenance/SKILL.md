@@ -1,6 +1,6 @@
 ---
 name: sigmaos-apt-config-maintenance
-description: Maintain SigmaOS-apt-config (system): apt.conf-style scoped config parser (Dir::Etc:: keys, lists, comments) with get/set/dump.
+description: "Maintain SigmaOS-apt-config (system): apt.conf-style scoped config parser (Dir::Etc:: keys, lists, comments) with get/set/dump."
 ---
 
 # SigmaOS-apt-config Maintenance & Parity Skill
