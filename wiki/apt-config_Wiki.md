@@ -1,50 +1,32 @@
-# SigmaOS-SigmaOS-apt-config Component Wiki
+# SigmaOS-apt-config Component Wiki
 
-## Overview
-SigmaOS-SigmaOS-apt-config provides apt.conf-style scoped config parser (Dir::Etc:: keys, lists, comments) with get/set/dump. for the SigmaOS operating system. It demonstrates the subsystem and integration within the SigmaOS ecosystem, following the principles of clear abstraction and deterministic initialization.
+apt.conf-style scoped config parser (Dir::Etc:: keys, lists, comments) with get/set/dump
 
-## Principles
-- Single Responsibility
-- SigmaOS-apt-config Abstraction
-- Fail-Fast on SigmaOS-apt-config Initialization Errors
-- Deterministic SigmaOS-apt-config Setup
-- Clear Abstraction Over SigmaOS-apt-config APIs
-- Composition over Inheritance for SigmaOS-apt-config extensions
+## Component contract
 
-## Architecture
-SigmaOS-SigmaOS-apt-config follows a SigmaOS-apt-config pattern:
-- **SigmaOS-apt-config Core**: Provides SigmaOS-apt-config support, SigmaOS-apt-config management, and SigmaOS-apt-config tracking
-- **Management**: Supports SigmaOS-apt-config management, SigmaOS-apt-config configuration, and SigmaOS-apt-config lifecycle
-- **Tracking**: Supports SigmaOS-apt-config status, SigmaOS-apt-config tracking, and SigmaOS-apt-config lifecycle
-- **Error Handling**: Fail-fast on invalid SigmaOS-apt-config configurations or unsupported SigmaOS-apt-config types
+- **Provides:** component
+- **Maturity:** Implemented
+- **Language:** rust
 
-## API
-The component provides the following public APIs:
--  - Manage a SigmaOS-apt-config by given configuration
--  - Register a SigmaOS-apt-config by given name
--  - Get SigmaOS-apt-config status and SigmaOS-apt-config availability
--  - Track SigmaOS-apt-config management and SigmaOS-apt-config tracking
-- Error types for SigmaOS-apt-config failure scenarios or unsupported SigmaOS-apt-config types
+## Engineering principles
 
-## Test Structure (Arrange-Act-ASSERT)
-All tests follow the AAA pattern:
-1. **Arrange**: Set up test environment with specific SigmaOS-apt-config configuration
-2. **Act**: Execute the code under test (SigmaOS-apt-config init, SigmaOS-apt-config management)
-3. **Assert**: Verify the expected SigmaOS-apt-config results
+SigmaOS components follow fleet-wide rules: single responsibility,
+fail-fast errors, secure defaults, SOLID/GRASP, DRY/KISS/YAGNI,
+AAA + FIRST testing, SigmaOS identity only, GPL-3.0-or-later, and
+`#![forbid(unsafe_code)]` outside kernel/driver modules.
 
-Example:
+## Development & verification
 
+- Run the build/test/lint gates documented in `AGENTS.md` and `README.md`
+  before committing (e.g. `cargo build`, `cargo test`,
+  `cargo clippy -- -D warnings`, `cargo fmt --check` for Rust crates).
+- Agents must read `.agents/skills/sigmaos-apt-config-maintenance/SKILL.md` before changing code, tests, manifests, or docs.
 
-## Development
-- Follows Rust best practices with 
-- SigmaOS-apt-config initialization is best-effort; gracefully degrades on unsupported configurations
-- Comprehensive error types for all SigmaOS-apt-config failure scenarios
-- Unit tests provided for SigmaOS-apt-config management and configuration
-- Integration tests for full SigmaOS-apt-config system with actual SigmaOS-apt-config integration
+## See Also
 
-## TODO
-- Add support for additional SigmaOS-apt-config types
-- Expand SigmaOS-apt-config capabilities (SigmaOS-apt-config features, SigmaOS-apt-config configurations, SigmaOS-apt-config tracking)
-- Add lifecycle features (SigmaOS-apt-config tracking, SigmaOS-apt-config lifecycle, SigmaOS-apt-config propagation)
-- Create integration tests with actual SigmaOS-apt-config systems and SigmaOS-apt-config integration
-- Implement SigmaOS-apt-config persistence and SigmaOS-apt-config state management
+- [Home](Home.md)
+- [SigmaOS connector](https://github.com/AaryanSinghChauhan09/SigmaOS) — fleet registry and hub
+
+---
+
+*This page summarizes registry metadata; implementation status is established from the component repository's source, CI, and release evidence.*
