@@ -7,7 +7,7 @@ description = "apt.conf-style scoped config parser (Dir::Etc:: keys, lists, comm
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["apt-config", "sigmaos-apt-config"]
 depends_on = []
 
 [maturity]
