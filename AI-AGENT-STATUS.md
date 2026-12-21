@@ -8,16 +8,16 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-apt-config
 - **Description:** apt.conf-style scoped config parser (Dir::Etc:: keys, lists, comments) with get/set/dump.
-- **Implementation:** Rust crate — 2 source file(s), ~662 LOC
+- **Implementation:** Rust — 3 source file(s), ~780 LOC + 3 shell script(s), ~208 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 2
-- **Last commit:** docs(readme): real usage docs replacing placeholder (was 'scope unclassified') (2026-12-20)
+- **Last commit:** docs(skill): fill maintenance status fields (2026-12-21)
 - **Working tree:** clean
 
 ## Connection status
 
 - **Origin:** https://github.com/AaryanSinghChauhan09/SigmaOS-apt-config.git
-- **Unpushed commits:** 4
+- **Unpushed commits:** 0
 - **Registry:** declared in COMPONENTS.toml
 - **Interconnect:** `tools-sigmaos.sh` present
 - **Provides:** component
