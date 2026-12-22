@@ -2,7 +2,7 @@
 name = "apt-config"
 version = "0.1.0"
 edition = "2021"
-description = "SigmaOS SigmaOS-apt-config component - SigmaOS-native component"
+description = "apt.conf-style scoped config parser (Dir::Etc:: keys, lists, comments) with get/set/dump."
 license = "GPL-3.0-or-later"
 repository = "https://github.com/AaryanSinghChauhan09/SigmaOS-apt-config"
 
