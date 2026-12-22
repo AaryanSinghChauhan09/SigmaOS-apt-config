@@ -4,7 +4,7 @@ apt.conf-style scoped config parser (Dir::Etc:: keys, lists, comments) with get/
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `apt-config`, `sigmaos-apt-config`
 - **Maturity:** Implemented
 - **Language:** rust
 
