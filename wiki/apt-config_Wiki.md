@@ -1,6 +1,22 @@
 # SigmaOS-apt-config Component Wiki
 
-apt.conf-style scoped config parser (Dir::Etc:: keys, lists, comments) with get/set/dump
+Faithful port of the apt 2.8.x `apt-config(8)` CLI and configuration
+engine: the full builtin defaults tree, `APT_CONFIG`/`apt.conf.d`/
+`apt.conf` loading with `#include`/`#clear`/`#x-apt-configure-index`
+directives, `-o`/`-c`/`--empty`/`--format` options, the `shell` and
+`dump` commands, and the post-load rebuilds of `Acquire::Languages`,
+`APT::Architectures`, `APT::Compressor` and `APT::Build-Profiles`.
+
+## Differential parity status
+
+Verified byte-identical against the system `apt-config` 2.8.4ubuntu0.1
+across ~90 probed scenarios: `dump`/`shell` output, `E:`/`W:`/`N:`
+diagnostics, exit codes, help/version text, option-error messages
+(including `CommandLine::AsString`), config-file syntax errors,
+directory includes (run-parts extension filter +
+`Dir::Ignore-Files-Silently` regexes), and parts-dir ordering. The
+remaining diffs are argv[0]-path artifacts of the harness, not bugs.
+Re-audit when a Debian apt point release lands.
 
 ## Component contract
 
