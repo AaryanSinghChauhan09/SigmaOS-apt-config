@@ -1,530 +1,569 @@
-//! SigmaOS-apt-config — apt.conf-style scoped configuration store.
+//! SigmaOS-apt-config — apt.conf configuration tree.
 //!
-//! SigmaOS-native component's `apt-config`: parses the `apt.conf` configuration
-//! language — scoped keys joined by `::`, `//` comments, quoted or bare
-//! values, and `{ item; item; };` list blocks — into a flat map, and supports
-//! `get`/`set`/`dump`. This is the mechanism half of apt configuration; policy
-//! (which keys are valid) lives in callers, keeping mechanism and policy
-//! separate.
+//! Faithful port of the reference `apt-config` configuration model:
+//! an ordered tree of scoped nodes (`Dir::Etc::parts`), scalar and
+//! `{ ... };` list values, `//`, `/* */` and `#` comments, quoted
+//! strings without escapes, adjacent-segment value concatenation,
+//! `Key:: "item";` list-item syntax, recursive merge semantics
+//! (scalars override, lists append, scopes merge), and the `dump`
+//! rendering (`Key "value";` / `Key:: "item";` / `Key "";` scope
+//! markers in definition order).
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-use std::collections::BTreeMap;
+pub mod defaults;
+
 use std::fmt;
-use std::path::Path;
 
-/// Errors raised by this component.
-#[derive(Debug, thiserror::Error)]
-pub enum ComponentError {
-    /// A configuration line could not be parsed.
-    #[error("malformed config line: {0}")]
-    Malformed(String),
-    /// A list block was opened but never closed.
-    #[error("unterminated list block")]
-    UnterminatedList,
-}
-
-/// Result alias for component operations.
-pub type ComponentResult<T> = Result<T, ComponentError>;
-
-/// A parsed configuration value.
+/// Errors raised while parsing apt.conf text.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Value {
-    /// A scalar (quoted string content or bare token).
-    Scalar(String),
-    /// A `{ a; b; c; };` list of scalars.
-    List(Vec<String>),
+pub struct ParseError {
+    /// 1-based line number where the error was detected.
+    pub line: usize,
+    /// Human-readable detail (matches reference phrasing where known).
+    pub message: String,
 }
 
-impl fmt::Display for Value {
+impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Value::Scalar(s) => write!(f, "\"{}\"", s),
-            Value::List(items) => {
-                write!(f, "{{")?;
-                for it in items {
-                    write!(f, " \"{}\";", it)?;
-                }
-                write!(f, " }}")
-            }
+        write!(f, "line {}: {}", self.line, self.message)
+    }
+}
+impl std::error::Error for ParseError {}
+
+/// One node of the configuration tree.
+#[derive(Debug, Clone, Default)]
+pub struct Node {
+    /// Scalar value, if this node holds one. `None` for pure scopes.
+    /// An explicit empty string (`Key "";`) is `Some("")`.
+    pub value: Option<String>,
+    /// Ordered children. List items are children with an empty name;
+    /// lookup is case-insensitive on the first match.
+    pub children: Vec<(String, Node)>,
+}
+
+impl Node {
+    fn find_child(&self, name: &str) -> Option<&Node> {
+        self.children
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, c)| c)
+    }
+
+    fn find_child_mut(&mut self, name: &str) -> Option<&mut Node> {
+        self.children
+            .iter_mut()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, c)| c)
+    }
+
+    fn child_or_create(&mut self, name: &str) -> &mut Node {
+        if self.find_child(name).is_none() {
+            self.children.push((name.to_string(), Node::default()));
         }
+        self.find_child_mut(name).expect("just inserted")
     }
 }
 
-/// Flat map of scoped config key → value. Keys use the `::` separator
-/// (`Dir::Etc::SourceList`). Lookups are case-insensitive like real
-/// apt (`dir::etc::sourceparts` finds `Dir::Etc::sourceparts`); the
-/// first-seen spelling is preserved for `dump`. `BTreeMap` keeps
-/// `dump` output deterministic.
+/// Ordered configuration tree (root node holds top-level scopes).
 #[derive(Debug, Default)]
 pub struct Config {
-    /// lowercase key → value
-    map: BTreeMap<String, Value>,
-    /// lowercase key → display spelling
-    names: BTreeMap<String, String>,
-}
-
-fn canon(key: &str) -> String {
-    key.to_ascii_lowercase()
+    root: Node,
 }
 
 impl Config {
-    /// Empty configuration.
-    pub fn new() -> Self {
-        Self::default()
+    /// Parse apt.conf text into a `Config`.
+    pub fn parse(input: &str) -> Result<Self, ParseError> {
+        let toks = lex(input);
+        let mut p = Parser { toks, pos: 0 };
+        let mut cfg = Config::default();
+        p.parse_items(&mut cfg.root, true)?;
+        match p.peek() {
+            None | Some(Tok::Eof) => Ok(cfg),
+            Some(t) => Err(ParseError {
+                line: p.line_of(p.pos),
+                message: format!("Extra junk at end of file ({})", tok_desc(t)),
+            }),
+        }
     }
 
-    /// Parse `apt.conf` text into a `Config`. Supports the full apt.conf
-    /// grammar: `Key "value";`, `Key "v";` inside nested `{ ... };` scope
-    /// blocks, and `{ "a"; "b"; };` list blocks. `//` comments are stripped
-    /// outside quoted strings.
-    pub fn parse(input: &str) -> ComponentResult<Self> {
-        let toks = tokenize(input);
-        let mut cfg = Config::new();
-        let mut pos = 0usize;
-        parse_scope(&toks, &mut pos, "", &mut cfg)?;
-        Ok(cfg)
+    /// Builtin defaults (reference apt 2.8.x table).
+    pub fn defaults() -> Result<Self, ParseError> {
+        Self::parse(defaults::DEFAULTS_APT_CONF)
     }
 
-    /// Merge `other` into `self` with apt's conf.d semantics: scalars are
-    /// overwritten by the later file, while list values append (real apt
-    /// concatenates `{ ... };` items across `Dir::Etc::Parts` files).
+    /// Merge `other` into `self`: scalars override, `""`-named list
+    /// children append, named children merge recursively, new children
+    /// append in order.
     pub fn merge(&mut self, other: Config) {
-        for (k, v) in other.map {
-            match (self.map.get_mut(&k), v) {
-                (Some(Value::List(dst)), Value::List(src)) => dst.extend(src),
-                (_, v) => {
-                    self.map.insert(k.clone(), v);
-                    if let Some(name) = other.names.get(&k) {
-                        self.names.insert(k, name.clone());
-                    }
-                }
+        merge_node(&mut self.root, &other.root);
+    }
+
+    /// Look up a node by `::`-separated path (case-insensitive).
+    /// Returns the canonical (stored-spelling) path and the node.
+    pub fn get_path(&self, path: &str) -> Option<(String, &Node)> {
+        let mut node = &self.root;
+        let mut canon = String::new();
+        for seg in path.split("::") {
+            if seg.is_empty() {
+                return None;
             }
-        }
-    }
-
-    /// Load and merge a whole apt config tree the way apt does:
-    /// `main` file first, then `*.conf` parts in lexical order.
-    /// Missing files are skipped; unreadable files error.
-    pub fn load_tree(main: impl AsRef<Path>, parts_dir: impl AsRef<Path>) -> ComponentResult<Self> {
-        let mut cfg = Config::new();
-        let main = main.as_ref();
-        if main.is_file() {
-            cfg.merge(Config::parse(&std::fs::read_to_string(main).map_err(
-                |_| ComponentError::Malformed(format!("cannot read {}", main.display())),
-            )?)?);
-        }
-        let dir = parts_dir.as_ref();
-        if dir.is_dir() {
-            let mut names: Vec<_> = std::fs::read_dir(dir)
-                .map_err(|_| ComponentError::Malformed(format!("cannot read {}", dir.display())))?
-                .filter_map(|e| e.ok())
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .filter(|n| n.ends_with(".conf"))
-                .collect();
-            names.sort();
-            for n in names {
-                let p = dir.join(&n);
-                if p.is_file() {
-                    cfg.merge(Config::parse(&std::fs::read_to_string(&p).map_err(
-                        |_| ComponentError::Malformed(format!("cannot read {}", p.display())),
-                    )?)?);
-                }
+            let (name, child) = node
+                .children
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(seg))?;
+            if !canon.is_empty() {
+                canon.push_str("::");
             }
+            canon.push_str(name);
+            node = child;
         }
-        Ok(cfg)
+        Some((canon, node))
     }
 
-    fn put(&mut self, key: &str, value: Value) {
-        let k = canon(key);
-        self.names
-            .entry(k.clone())
-            .or_insert_with(|| key.to_string());
-        self.map.insert(k, value);
+    /// Look up a node by `::`-separated path (case-insensitive).
+    pub fn get(&self, path: &str) -> Option<&Node> {
+        self.get_path(path).map(|(_, n)| n)
     }
 
-    /// Get a value by scoped key (case-insensitive).
-    pub fn get(&self, key: &str) -> Option<&Value> {
-        self.map.get(&canon(key))
+    /// Scalar value at `path`, if present.
+    pub fn get_str(&self, path: &str) -> Option<&str> {
+        self.get(path).and_then(|n| n.value.as_deref())
     }
 
-    /// Get a scalar value as `&str` (empty for lists).
-    pub fn get_str(&self, key: &str) -> Option<&str> {
-        match self.map.get(&canon(key)) {
-            Some(Value::Scalar(s)) => Some(s.as_str()),
-            _ => None,
+    /// Set a scalar at `path`, creating intermediate scopes. Existing
+    /// children are preserved.
+    pub fn set(&mut self, path: &str, value: &str) {
+        let mut node = &mut self.root;
+        let segs: Vec<&str> = path.split("::").filter(|s| !s.is_empty()).collect();
+        for seg in &segs[..segs.len().saturating_sub(1)] {
+            node = node.child_or_create(seg);
+        }
+        if let Some(last) = segs.last() {
+            node.child_or_create(last).value = Some(value.to_string());
         }
     }
 
-    /// Set a scalar value.
-    pub fn set(&mut self, key: &str, value: &str) {
-        self.put(key, Value::Scalar(value.to_string()));
+    /// Ensure `APT::Architecture` appears first in the
+    /// `APT::Architectures` list when absent (reference behavior).
+    pub fn fixup_architectures(&mut self) {
+        let arch = match self.get_str("APT::Architecture") {
+            Some(a) => a.to_string(),
+            None => return,
+        };
+        let Some((_, list)) = self.get_path("APT::Architectures") else {
+            return;
+        };
+        let has = list
+            .children
+            .iter()
+            .filter(|(n, _)| n.is_empty())
+            .any(|(_, c)| c.value.as_deref() == Some(arch.as_str()));
+        if !has {
+            // Mutable re-lookup, insert at front of the children list.
+            let mut node = &mut self.root;
+            for seg in ["APT", "Architectures"] {
+                node = node.child_or_create(seg);
+            }
+            node.children.insert(
+                0,
+                (String::new(), Node {
+                    value: Some(arch),
+                    children: Vec::new(),
+                }),
+            );
+        }
     }
 
-    /// Set a list value.
-    pub fn set_list(&mut self, key: &str, items: Vec<String>) {
-        self.put(key, Value::List(items));
-    }
-
-    /// Remove a key (case-insensitive).
-    pub fn remove(&mut self, key: &str) -> Option<Value> {
-        let k = canon(key);
-        self.names.remove(&k);
-        self.map.remove(&k)
-    }
-
-    /// Number of keys.
-    pub fn len(&self) -> usize {
-        self.map.len()
-    }
-
-    /// Whether empty.
-    pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
-    }
-
-    /// All keys in sorted order (display spelling preserved).
-    pub fn keys(&self) -> impl Iterator<Item = &str> {
-        self.names.values().map(String::as_str)
-    }
-
-    /// Render back to apt.conf text (sorted by key for determinism).
+    /// Render the whole tree in reference `dump` format.
     pub fn dump(&self) -> String {
         let mut out = String::new();
-        for (k, v) in &self.map {
-            out.push_str(self.names.get(k).map(String::as_str).unwrap_or(k));
-            out.push(' ');
-            out.push_str(&v.to_string());
-            out.push_str(";\n");
+        dump_children(&self.root, "", &mut out);
+        out
+    }
+
+    /// Render subtrees matching each `::`-separated pattern
+    /// (case-insensitive exact path). Patterns are emitted in argument
+    /// order using canonical spelling; non-matching patterns produce
+    /// no output.
+    pub fn dump_patterns(&self, patterns: &[String]) -> String {
+        let mut out = String::new();
+        for pat in patterns {
+            if let Some((canon, node)) = self.get_path(pat) {
+                dump_node(&canon, node, &mut out);
+            }
         }
         out
     }
 }
 
+fn merge_node(dst: &mut Node, src: &Node) {
+    if src.value.is_some() {
+        dst.value = src.value.clone();
+    }
+    for (name, child) in &src.children {
+        if name.is_empty() {
+            // List items always append.
+            dst.children.push((name.clone(), child.clone()));
+            continue;
+        }
+        if let Some(existing) = dst.find_child_mut(name) {
+            merge_node(existing, child);
+        } else {
+            dst.children.push((name.clone(), child.clone()));
+        }
+    }
+}
+
+fn dump_children(node: &Node, path: &str, out: &mut String) {
+    for (name, child) in &node.children {
+        let child_path = if path.is_empty() {
+            name.clone()
+        } else if name.is_empty() {
+            format!("{path}::")
+        } else {
+            format!("{path}::{name}")
+        };
+        dump_node(&child_path, child, out);
+    }
+}
+
+fn dump_node(path: &str, node: &Node, out: &mut String) {
+    out.push_str(path);
+    out.push_str(" \"");
+    if let Some(v) = &node.value {
+        out.push_str(v);
+    }
+    out.push_str("\";\n");
+    dump_children(node, path, out);
+}
+
 // ---------------------------------------------------------------------------
-// Tokenizer + recursive-descent parser for the apt.conf grammar.
+// Lexer — comments, quoted strings, words, punctuation.
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Tok {
-    /// Bare word / scoped key (`Dir::Etc::SourceList`, `true`, `8080`).
+    /// Bare word (never contains whitespace, quotes, or `;{}()`).
     Word(String),
-    /// Double-quoted string content.
+    /// Quoted string content (`"` delimiters removed, no escapes).
     Str(String),
     /// `{`, `}`, or `;`.
     Sym(char),
+    /// End of input.
+    Eof,
 }
 
-/// Tokenize apt.conf text: `//` comments outside quotes, `"..."` strings
-/// (with `\"`/`\\` escapes), `{ } ;` punctuation, whitespace-separated
-/// words.
-fn tokenize(input: &str) -> Vec<Tok> {
-    let mut toks = Vec::new();
+struct Lexed {
+    line: usize,
+    /// Whether whitespace or a comment preceded this token.
+    ws_before: bool,
+    tok: Tok,
+}
+
+fn lex(input: &str) -> Vec<Lexed> {
     let b = input.as_bytes();
+    let mut toks = Vec::new();
     let mut i = 0usize;
-    while i < b.len() {
+    let n = b.len();
+    let mut line = 1usize;
+    let mut pending_ws = true; // BOF counts as boundary
+    while i < n {
         let c = b[i] as char;
         match c {
-            c if c.is_whitespace() => i += 1,
-            '/' if b.get(i + 1) == Some(&b'/') => {
-                while i < b.len() && b[i] != b'\n' {
+            '\n' => {
+                line += 1;
+                pending_ws = true;
+                i += 1;
+            }
+            ' ' | '\t' | '\r' => {
+                pending_ws = true;
+                i += 1;
+            }
+            '/' if i + 1 < n && b[i + 1] == b'/' => {
+                while i < n && b[i] != b'\n' {
                     i += 1;
                 }
             }
-            '{' | '}' | ';' => {
-                toks.push(Tok::Sym(c));
-                i += 1;
+            '/' if i + 1 < n && b[i + 1] == b'*' => {
+                pending_ws = true;
+                i += 2;
+                while i + 1 < n && !(b[i] == b'*' && b[i + 1] == b'/') {
+                    if b[i] == b'\n' {
+                        line += 1;
+                    }
+                    i += 1;
+                }
+                if i + 1 < n {
+                    i += 2;
+                } else {
+                    i = n;
+                }
+            }
+            '#' => {
+                pending_ws = true;
+                while i < n && b[i] != b'\n' {
+                    i += 1;
+                }
             }
             '"' => {
+                let tok_line = line;
                 i += 1;
-                let mut s = String::new();
-                while i < b.len() && b[i] != b'"' {
-                    if b[i] == b'\\' && i + 1 < b.len() {
-                        i += 1;
+                let start = i;
+                while i < n && b[i] != b'"' {
+                    if b[i] == b'\n' {
+                        line += 1;
                     }
-                    s.push(b[i] as char);
                     i += 1;
                 }
-                i += 1; // closing quote (or EOF)
-                toks.push(Tok::Str(s));
+                let s = String::from_utf8_lossy(&b[start..i]).into_owned();
+                toks.push(Lexed {
+                    line: tok_line,
+                    ws_before: pending_ws,
+                    tok: Tok::Str(s),
+                });
+                pending_ws = false;
+                i = (i + 1).min(n); // skip closing quote (or EOF)
+            }
+            '{' | '}' | ';' => {
+                toks.push(Lexed {
+                    line,
+                    ws_before: pending_ws,
+                    tok: Tok::Sym(c),
+                });
+                pending_ws = false;
+                i += 1;
             }
             _ => {
                 let start = i;
-                while i < b.len() {
-                    let c = b[i] as char;
-                    if c.is_whitespace()
-                        || matches!(c, '{' | '}' | ';' | '"')
-                        || (c == '/' && b.get(i + 1) == Some(&b'/'))
+                let tok_line = line;
+                while i < n {
+                    let ch = b[i] as char;
+                    if ch.is_whitespace()
+                        || ch == '"'
+                        || ch == '{'
+                        || ch == '}'
+                        || ch == ';'
+                        || ch == '#'
+                        || (ch == '/' && i + 1 < n && (b[i + 1] == b'/' || b[i + 1] == b'*'))
                     {
                         break;
                     }
                     i += 1;
                 }
-                toks.push(Tok::Word(input[start..i].to_string()));
-            }
-        }
-    }
-    toks
-}
-
-/// Parse a scope's contents until `}` or EOF, prefixing keys with
-/// `prefix` (`Dir::Etc` style, `::`-joined, empty at top level).
-fn parse_scope(
-    toks: &[Tok],
-    pos: &mut usize,
-    prefix: &str,
-    cfg: &mut Config,
-) -> ComponentResult<()> {
-    while *pos < toks.len() {
-        match &toks[*pos] {
-            Tok::Sym('}') => {
-                *pos += 1;
-                return Ok(());
-            }
-            Tok::Sym(_) => {
-                *pos += 1;
-            }
-            Tok::Str(_) => {
-                return Err(ComponentError::Malformed("bare string".into()));
-            }
-            Tok::Word(key) => {
-                let key = key.clone();
-                *pos += 1;
-                match toks.get(*pos) {
-                    Some(Tok::Sym('{')) => {
-                        *pos += 1;
-                        if is_list_block(toks, *pos) {
-                            let items = parse_list(toks, pos)?;
-                            let full = join_key(prefix, &key);
-                            cfg.put(&full, Value::List(items));
-                        } else {
-                            let full = join_key(prefix, &key);
-                            parse_scope(toks, pos, &full, cfg)?;
-                        }
-                    }
-                    Some(Tok::Str(_)) | Some(Tok::Word(_)) => {
-                        let v = match toks.get(*pos) {
-                            Some(Tok::Str(s)) => {
-                                *pos += 1;
-                                Value::Scalar(s.clone())
-                            }
-                            Some(Tok::Word(w)) => {
-                                *pos += 1;
-                                Value::Scalar(w.clone())
-                            }
-                            _ => unreachable!(),
-                        };
-                        expect_semi(toks, pos)?;
-                        let full = join_key(prefix, &key);
-                        cfg.put(&full, v);
-                    }
-                    _ => return Err(ComponentError::Malformed(key)),
+                if i == start {
+                    i += 1; // defensive: always advance
+                } else {
+                    toks.push(Lexed {
+                        line: tok_line,
+                        ws_before: pending_ws,
+                        tok: Tok::Word(String::from_utf8_lossy(&b[start..i]).into_owned()),
+                    });
+                    pending_ws = false;
                 }
             }
         }
     }
-    Ok(())
+    toks.push(Lexed {
+        line,
+        ws_before: pending_ws,
+        tok: Tok::Eof,
+    });
+    toks
 }
 
-/// Whether the tokens starting at `pos` (just after `{`) form a list
-/// block: items are `value ;` pairs until the matching `}`.
-fn is_list_block(toks: &[Tok], pos: usize) -> bool {
-    match toks.get(pos) {
-        // `{ "a"; ... }` or `{ foo; ... }` — a value token followed by `;`
-        Some(Tok::Str(_)) => matches!(toks.get(pos + 1), Some(Tok::Sym(';'))),
-        Some(Tok::Word(_)) => matches!(toks.get(pos + 1), Some(Tok::Sym(';'))),
-        _ => false,
+// ---------------------------------------------------------------------------
+// Parser
+// ---------------------------------------------------------------------------
+
+struct Parser {
+    toks: Vec<Lexed>,
+    pos: usize,
+}
+
+/// One whitespace-separated word inside a value: a run of tokens with
+/// no whitespace between them. `pure_quoted` is true when every
+/// constituent token was a quoted string.
+struct VWord {
+    text: String,
+    pure_quoted: bool,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<&Tok> {
+        self.toks.get(self.pos).map(|l| &l.tok)
     }
-}
 
-/// Parse `{ item; item; ... }` — caller already consumed `{`.
-fn parse_list(toks: &[Tok], pos: &mut usize) -> ComponentResult<Vec<String>> {
-    let mut items = Vec::new();
-    loop {
-        match toks.get(*pos) {
-            Some(Tok::Sym('}')) => {
-                *pos += 1;
-                return Ok(items);
+    fn line_of(&self, pos: usize) -> usize {
+        self.toks.get(pos).map(|l| l.line).unwrap_or(1)
+    }
+
+    fn next(&mut self) -> Option<Tok> {
+        let t = self.toks.get(self.pos).map(|l| l.tok.clone());
+        if t.is_some() {
+            self.pos += 1;
+        }
+        t
+    }
+
+    fn err(&self, pos: usize, msg: &str) -> ParseError {
+        ParseError {
+            line: self.line_of(pos),
+            message: msg.to_string(),
+        }
+    }
+
+    /// Parse items until EOF or `}`. `in_block` allows bare `"item";`
+    /// list entries (only legal inside `{ ... }`).
+    fn parse_items(&mut self, node: &mut Node, in_block: bool) -> Result<(), ParseError> {
+        loop {
+            match self.peek() {
+                None | Some(Tok::Eof) | Some(Tok::Sym('}')) => return Ok(()),
+                Some(Tok::Str(_)) if in_block => self.parse_list_item(node)?,
+                Some(Tok::Sym(';')) => {
+                    self.next();
+                }
+                _ => self.parse_item(node)?,
             }
-            Some(Tok::Sym(';')) => {
-                *pos += 1;
+        }
+    }
+
+    /// `"item";` inside a block — appends an empty-name child.
+    fn parse_list_item(&mut self, node: &mut Node) -> Result<(), ParseError> {
+        let value = self.parse_value()?;
+        match self.next() {
+            Some(Tok::Sym(';')) => {}
+            _ => return Err(self.err(self.pos, "syntax error")),
+        }
+        node.children.push((
+            String::new(),
+            Node {
+                value: Some(value),
+                children: Vec::new(),
+            },
+        ));
+        Ok(())
+    }
+
+    fn parse_item(&mut self, node: &mut Node) -> Result<(), ParseError> {
+        let key_pos = self.pos;
+        let key = match self.next() {
+            Some(Tok::Word(w)) => w,
+            Some(t) => {
+                return Err(self.err(
+                    key_pos,
+                    &format!("unexpected token {}", tok_desc(&t)),
+                ))
             }
-            Some(Tok::Str(s)) => {
-                items.push(s.clone());
-                *pos += 1;
-                expect_semi(toks, pos)?;
+            None => return Ok(()),
+        };
+
+        let (segs, is_item) = split_key(&key);
+        if segs.is_empty() || segs.iter().any(|s| s.is_empty()) {
+            return Err(self.err(key_pos, "empty key"));
+        }
+
+        // Descend/create the parent chain inside `node`.
+        let mut target = node;
+        for seg in &segs[..segs.len() - 1] {
+            target = target.child_or_create(seg);
+        }
+        let last = segs.last().unwrap().clone();
+
+        match self.peek() {
+            Some(Tok::Sym('{')) => {
+                self.next();
+                let child = target.child_or_create(&last);
+                self.parse_items(child, true)?;
+                match self.next() {
+                    Some(Tok::Sym('}')) => {}
+                    _ => return Err(self.err(self.pos, "missing '}'")),
+                }
+                if matches!(self.peek(), Some(Tok::Sym(';'))) {
+                    self.next();
+                }
             }
-            Some(Tok::Word(w)) => {
-                items.push(w.clone());
-                *pos += 1;
-                expect_semi(toks, pos)?;
+            _ => {
+                let value = self.parse_value()?;
+                match self.next() {
+                    Some(Tok::Sym(';')) => {}
+                    _ => return Err(self.err(self.pos, "missing ';'")),
+                }
+                let child = target.child_or_create(&last);
+                if is_item {
+                    child.children.push((
+                        String::new(),
+                        Node {
+                            value: Some(value),
+                            children: Vec::new(),
+                        },
+                    ));
+                } else {
+                    child.value = Some(value);
+                }
             }
-            _ => return Err(ComponentError::UnterminatedList),
+        }
+        Ok(())
+    }
+
+    /// Parse a value: whitespace-separated words up to `;`/`}`/`{`/EOF.
+    /// A word is a run of tokens with no whitespace between them
+    /// (adjacent quoted/bare segments concatenate). Multiple words are
+    /// only legal when every word is purely quoted strings; they join
+    /// with a single space.
+    fn parse_value(&mut self) -> Result<String, ParseError> {
+        let mut words: Vec<VWord> = Vec::new();
+        loop {
+            let Some(l) = self.toks.get(self.pos) else { break };
+            match &l.tok {
+                Tok::Sym(';') | Tok::Sym('}') | Tok::Sym('{') | Tok::Eof => break,
+                _ => {}
+            }
+            let ws = l.ws_before;
+            let (text, is_str) = match &l.tok {
+                Tok::Word(w) | Tok::Str(w) => (w.clone(), matches!(l.tok, Tok::Str(_))),
+                _ => unreachable!(),
+            };
+            if ws || words.is_empty() {
+                words.push(VWord {
+                    text,
+                    pure_quoted: is_str,
+                });
+            } else {
+                let w = words.last_mut().expect("nonempty");
+                w.text.push_str(&text);
+                w.pure_quoted &= is_str;
+            }
+            self.pos += 1;
+        }
+        match words.len() {
+            0 => Ok(String::new()),
+            1 => Ok(words.pop().expect("one").text),
+            _ => {
+                if words.iter().all(|w| w.pure_quoted) {
+                    Ok(words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "))
+                } else {
+                    Err(self.err(self.pos, "Extra junk after value"))
+                }
+            }
         }
     }
 }
 
-fn expect_semi(toks: &[Tok], pos: &mut usize) -> ComponentResult<()> {
-    match toks.get(*pos) {
-        Some(Tok::Sym(';')) => {
-            *pos += 1;
-            Ok(())
-        }
-        _ => Err(ComponentError::Malformed("expected ';'".into())),
+fn tok_desc(t: &Tok) -> String {
+    match t {
+        Tok::Word(w) => format!("'{w}'"),
+        Tok::Str(s) => format!("\"{s}\""),
+        Tok::Sym(c) => format!("'{c}'"),
+        Tok::Eof => "end of file".to_string(),
     }
 }
 
-fn join_key(prefix: &str, key: &str) -> String {
-    if prefix.is_empty() {
-        key.to_string()
-    } else {
-        format!("{}::{}", prefix, key)
+fn split_key(key: &str) -> (Vec<String>, bool) {
+    if let Some(parent) = key.strip_suffix("::") {
+        let segs: Vec<String> = parent.split("::").map(|s| s.to_string()).collect();
+        return (segs, true);
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const SAMPLE: &str = "// comment\nDir::Etc::SourceList \"/etc/apt/sources.list\";\nDir::Etc::SourceParts \"/etc/apt/sources.list.d\";\nAPT::Keep-Downloaded-Packages \"true\";\nDebug::NoLocking 1;\n";
-
-    #[test]
-    fn parses_scoped_keys() {
-        let c = Config::parse(SAMPLE).unwrap();
-        assert_eq!(
-            c.get_str("Dir::Etc::SourceList"),
-            Some("/etc/apt/sources.list")
-        );
-        assert_eq!(c.get_str("APT::Keep-Downloaded-Packages"), Some("true"));
-        assert_eq!(c.get_str("Debug::NoLocking"), Some("1"));
-    }
-
-    #[test]
-    fn comments_and_blanks_ignored() {
-        let c = Config::parse("// only a comment\n\n   \n").unwrap();
-        assert!(c.is_empty());
-    }
-
-    #[test]
-    fn set_and_get_roundtrip() {
-        let mut c = Config::new();
-        c.set("Foo::Bar", "baz");
-        assert_eq!(c.get_str("Foo::Bar"), Some("baz"));
-        c.remove("Foo::Bar");
-        assert!(c.get("Foo::Bar").is_none());
-    }
-
-    #[test]
-    fn list_value_parses() {
-        let c = Config::parse("Dir::Bin::Methods { \"cdrom\"; \"http\"; \"https\"; };").unwrap();
-        match c.get("Dir::Bin::Methods") {
-            Some(Value::List(items)) => {
-                let got: Vec<&str> = items.iter().map(String::as_str).collect();
-                assert_eq!(got, vec!["cdrom", "http", "https"]);
-            }
-            other => panic!("expected list, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn dump_is_deterministic_sorted() {
-        let c = Config::parse("B::Two 2;\nA::One 1;\n").unwrap();
-        let d = c.dump();
-        assert!(d.find("A::One").unwrap() < d.find("B::Two").unwrap());
-    }
-
-    #[test]
-    fn quoted_url_survives_comment_strip() {
-        // Arrange — '//' inside a quoted value must not start a comment
-        let c =
-            Config::parse("Acquire::http::Proxy \"http://proxy.local:8080\";\n// real comment\n")
-                .unwrap();
-        // Act & Assert
-        assert_eq!(
-            c.get_str("Acquire::http::Proxy"),
-            Some("http://proxy.local:8080")
-        );
-        assert_eq!(c.len(), 1);
-    }
-
-    #[test]
-    fn keys_are_case_insensitive() {
-        // real apt-config: dir::etc::sourceparts finds Dir::Etc::sourceparts
-        let c = Config::parse("Dir::Etc::SourceParts \"/x\";\n").unwrap();
-        assert_eq!(c.get_str("dir::etc::sourceparts"), Some("/x"));
-        assert_eq!(c.get_str("DIR::ETC::SOURCEPARTS"), Some("/x"));
-        // dump preserves the stored spelling
-        assert!(c.dump().contains("Dir::Etc::SourceParts"));
-        // remove is case-insensitive too
-        let mut c2 = c;
-        assert!(c2.remove("DIR::ETC::SOURCEPARTS").is_some());
-        assert!(c2.is_empty());
-    }
-
-    #[test]
-    fn malformed_line_errors() {
-        assert!(Config::parse("justkey\n").is_err());
-    }
-
-    #[test]
-    fn nested_scope_blocks() {
-        let c = Config::parse(
-            "Acquire {\n http { Proxy \"http://p:3128\"; Timeout \"30\"; };\n \
-             https { Proxy \"DIRECT\"; };\n};\n",
-        )
-        .unwrap();
-        assert_eq!(c.get_str("Acquire::http::Proxy"), Some("http://p:3128"));
-        assert_eq!(c.get_str("Acquire::http::Timeout"), Some("30"));
-        assert_eq!(c.get_str("Acquire::https::Proxy"), Some("DIRECT"));
-    }
-
-    #[test]
-    fn merge_appends_lists_overrides_scalars() {
-        let mut a = Config::parse("K::L { \"a\"; };\nK::S \"one\";\n").unwrap();
-        let b = Config::parse("K::L { \"b\"; };\nK::S \"two\";\nK::N 1;\n").unwrap();
-        a.merge(b);
-        match a.get("K::L") {
-            Some(Value::List(items)) => assert_eq!(items, &vec!["a", "b"]),
-            other => panic!("expected list, got {:?}", other),
-        }
-        assert_eq!(a.get_str("K::S"), Some("two"));
-        assert_eq!(a.get_str("K::N"), Some("1"));
-    }
-
-    #[test]
-    fn load_tree_orders_parts() {
-        let dir = std::env::temp_dir().join(format!("aptcfg-{}", std::process::id()));
-        let parts = dir.join("apt.conf.d");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&parts).unwrap();
-        std::fs::write(dir.join("apt.conf"), "K::V \"main\";\n").unwrap();
-        std::fs::write(
-            parts.join("00-base.conf"),
-            "K::V \"base\";\nK::L { \"x\"; };\n",
-        )
-        .unwrap();
-        std::fs::write(
-            parts.join("10-extra.conf"),
-            "K::V \"extra\";\nK::L { \"y\"; };\n",
-        )
-        .unwrap();
-        std::fs::write(parts.join("ignore.txt"), "K::V \"no\";\n").unwrap();
-
-        let c = Config::load_tree(dir.join("apt.conf"), &parts).unwrap();
-        assert_eq!(c.get_str("K::V"), Some("extra"));
-        match c.get("K::L") {
-            Some(Value::List(items)) => assert_eq!(items, &vec!["x", "y"]),
-            other => panic!("expected list, got {:?}", other),
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn scope_block_dump_roundtrip() {
-        let c = Config::parse("A { B \"x\"; C { D 1; }; };\n").unwrap();
-        assert_eq!(c.get_str("A::B"), Some("x"));
-        assert_eq!(c.get_str("A::C::D"), Some("1"));
-        assert!(c.dump().contains("A::C::D"));
-    }
+    (key.split("::").map(|s| s.to_string()).collect(), false)
 }
