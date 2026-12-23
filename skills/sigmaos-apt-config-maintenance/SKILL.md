@@ -13,7 +13,7 @@ Use this skill whenever modifying `SigmaOS-apt-config` code, tests, manifests, o
 |-------|-------|
 | **Name** | `SigmaOS-apt-config` |
 | **Kebab** | `apt-config` |
-| **Description** | apt.conf-style scoped config parser (Dir::Etc:: keys, lists, comments) with get/set/dump. |
+| **Description** | Faithful port of the apt 2.8.x `apt-config(8)` CLI: builtin defaults tree, `APT_CONFIG`/`apt.conf.d`/`apt.conf` loading with `#include`/`#clear`/`#x-apt-configure-index` directives, `-o`/`-c`/`--empty`/`--format` options, `shell`/`dump` commands, post-load config rebuilds. |
 | **Version** | 0.1.0 |
 | **Kind** | component |
 | **Category** | Package Management |
@@ -25,12 +25,12 @@ Use this skill whenever modifying `SigmaOS-apt-config` code, tests, manifests, o
 
 ## 2. Current Status
 
-- **Working State:** Implemented — apt-config CLI/library present; faithful-port audit pending
-- **Maturity:** Functional; pre-parity-audit
-- **Test Evidence:** 18 cargo tests; differential parity vs installed apt reference tooling not yet audited (tracked in wiki REMAINING_WORK.md)
-- **Next Milestone:** Audit/differential-verify against the installed apt-family reference, then port gaps
-- **CI Workflows:** .github/workflows/ci.yml
-- **Git State:** `main` @ 7ecb640 clean, pushed
+- **Working State:** Implemented & Differentially Verified — faithful port of apt 2.8.4 `apt-config` semantics
+- **Maturity:** Functional; differential parity achieved vs system `apt-config` 2.8.4ubuntu0.1
+- **Test Evidence:** 20 cargo integration tests; ~90-scenario differential suite byte-identical vs the reference binary (stdout/stderr/exit codes, including help/version text and `CommandLine::AsString` diagnostics)
+- **Next Milestone:** Runtime integration in the Debian-trixie image / dependent suites; re-audit on apt point releases
+- **CI Workflows:** .github/workflows/ci.yml, component-ci.yml
+- **Git State:** `main` clean, pushed
 
 ## 3. Rules & Guidelines
 

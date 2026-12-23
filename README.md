@@ -1,6 +1,10 @@
 # SigmaOS-apt-config
 
-`apt-config`-compatible configuration inspector/mutator for SigmaOS — dump, get, set, and unset apt configuration settings.
+`apt-config`-compatible configuration inspector for SigmaOS — a faithful
+port of apt 2.8.x `apt-config(8)`: the full builtin defaults tree,
+`APT_CONFIG`/`apt.conf.d`/`apt.conf` loading with `#include`/`#clear`/
+`#x-apt-configure-index` directives, `-o`/`-c`/`--empty`/`--format`
+options, and the `shell`/`dump` commands.
 
 - **Category:** Package Management
 - **Engine:** package_manager
@@ -9,14 +13,21 @@
 ## Usage
 
 ```sh
-apt-config dump              # print all settings
-apt-config get <key>         # print one setting
-apt-config set <key> <value> # set a scalar setting
-apt-config unset <key>       # remove a setting
-apt-config list              # list all keys
+apt-config dump              # print the active configuration tree
+apt-config dump APT          # print a subtree
+apt-config shell X Dir::Etc::main   # VAR='value' shell assignments
+apt-config -o Foo::Bar=baz shell X Foo::Bar
+apt-config -c /path/to/apt.conf dump
+apt-config --empty=false --format='%F=%v\n' dump APT
 ```
 
-Settings resolve with the same precedence model as apt (built-in defaults < config files < environment).
+Load order and semantics mirror the reference: builtin `pkgInitConfig`
+defaults, then `APT_CONFIG`, `Dir::Etc::parts` (sorted `*.conf`),
+`Dir::Etc::main`; `Binary::apt-config` options; `-o`/`-c` in argv order;
+`debSystem::Initialize`; then the post-load rebuilds of
+`Acquire::Languages`, `APT::Architectures`, `APT::Compressor` and
+`APT::Build-Profiles`. Diagnostics use `E:`/`W:`/`N:` prefixes and exit
+code 100 on errors.
 
 ## Build & Test
 

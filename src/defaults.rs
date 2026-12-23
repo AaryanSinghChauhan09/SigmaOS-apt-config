@@ -1,222 +1,116 @@
-//! Builtin apt configuration defaults.
-//!
-//! Captured from the reference `apt-config dump` with all user
-//! configuration neutralized (empty parts dir + empty main file).
-//! `APT::Architecture` is a placeholder patched at load time with the
-//! detected native architecture; `CommandLine::*` is appended by the
-//! CLI layer and is intentionally absent here.
+//! Generated builtin configuration operations (apt 2.8.4 order).
+//! "@ARCH@"/"@BINARY@"/"@STATUS@" are resolved at runtime.
 
-/// apt.conf-syntax defaults text (212 entries).
-pub const DEFAULTS_APT_CONF: &str = r####"APT "";
-APT::Architecture "amd64";
-APT::Build-Essential "";
-APT::Build-Essential:: "build-essential";
-APT::Install-Recommends "1";
-APT::Install-Suggests "0";
-APT::Key "";
-APT::Key::Assert-Pubkey-Algo ">=rsa1024,ed25519,ed448,nistp256,nistp384,nistp512,brainpoolP256r1,brainpoolP320r1,brainpoolP384r1,brainpoolP512r1,secp256k1";
-APT::Key::Assert-Pubkey-Algo::Next ">=rsa2048,ed25519,ed448,nistp256,nistp384,nistp512";
-APT::Key::Assert-Pubkey-Algo::Future ">=rsa3072,ed25519,ed448";
-APT::Sandbox "";
-APT::Sandbox::User "_apt";
-APT::Architectures "";
-APT::Architectures:: "amd64";
-APT::Architectures:: "i386";
-APT::Compressor "";
-APT::Compressor::. "";
-APT::Compressor::.::Name ".";
-APT::Compressor::.::Extension "";
-APT::Compressor::.::Binary "";
-APT::Compressor::.::Cost "0";
-APT::Compressor::zstd "";
-APT::Compressor::zstd::Name "zstd";
-APT::Compressor::zstd::Extension ".zst";
-APT::Compressor::zstd::Binary "zstd";
-APT::Compressor::zstd::Cost "60";
-APT::Compressor::zstd::CompressArg "";
-APT::Compressor::zstd::CompressArg:: "-19";
-APT::Compressor::zstd::UncompressArg "";
-APT::Compressor::zstd::UncompressArg:: "-d";
-APT::Compressor::lz4 "";
-APT::Compressor::lz4::Name "lz4";
-APT::Compressor::lz4::Extension ".lz4";
-APT::Compressor::lz4::Binary "false";
-APT::Compressor::lz4::Cost "50";
-APT::Compressor::gzip "";
-APT::Compressor::gzip::Name "gzip";
-APT::Compressor::gzip::Extension ".gz";
-APT::Compressor::gzip::Binary "gzip";
-APT::Compressor::gzip::Cost "100";
-APT::Compressor::gzip::CompressArg "";
-APT::Compressor::gzip::CompressArg:: "-6n";
-APT::Compressor::gzip::UncompressArg "";
-APT::Compressor::gzip::UncompressArg:: "-d";
-APT::Compressor::xz "";
-APT::Compressor::xz::Name "xz";
-APT::Compressor::xz::Extension ".xz";
-APT::Compressor::xz::Binary "xz";
-APT::Compressor::xz::Cost "200";
-APT::Compressor::xz::CompressArg "";
-APT::Compressor::xz::CompressArg:: "-6";
-APT::Compressor::xz::UncompressArg "";
-APT::Compressor::xz::UncompressArg:: "-d";
-APT::Compressor::bzip2 "";
-APT::Compressor::bzip2::Name "bzip2";
-APT::Compressor::bzip2::Extension ".bz2";
-APT::Compressor::bzip2::Binary "bzip2";
-APT::Compressor::bzip2::Cost "300";
-APT::Compressor::bzip2::CompressArg "";
-APT::Compressor::bzip2::CompressArg:: "-6";
-APT::Compressor::bzip2::UncompressArg "";
-APT::Compressor::bzip2::UncompressArg:: "-d";
-APT::Compressor::lzma "";
-APT::Compressor::lzma::Name "lzma";
-APT::Compressor::lzma::Extension ".lzma";
-APT::Compressor::lzma::Binary "xz";
-APT::Compressor::lzma::Cost "400";
-APT::Compressor::lzma::CompressArg "";
-APT::Compressor::lzma::CompressArg:: "--format=lzma";
-APT::Compressor::lzma::CompressArg:: "-6";
-APT::Compressor::lzma::UncompressArg "";
-APT::Compressor::lzma::UncompressArg:: "--format=lzma";
-APT::Compressor::lzma::UncompressArg:: "-d";
-Dir "/";
-Dir::State "var/lib/apt";
-Dir::State::lists "lists/";
-Dir::State::cdroms "cdroms.list";
-Dir::State::extended_states "extended_states";
-Dir::State::status "/var/lib/dpkg/status";
-Dir::Cache "var/cache/apt";
-Dir::Cache::archives "archives/";
-Dir::Cache::srcpkgcache "srcpkgcache.bin";
-Dir::Cache::pkgcache "pkgcache.bin";
-Dir::Etc "etc/apt";
-Dir::Etc::sourcelist "sources.list";
-Dir::Etc::sourceparts "sources.list.d";
-Dir::Etc::main "apt.conf";
-Dir::Etc::netrc "auth.conf";
-Dir::Etc::netrcparts "auth.conf.d";
-Dir::Etc::parts "apt.conf.d";
-Dir::Etc::preferences "preferences";
-Dir::Etc::preferencesparts "preferences.d";
-Dir::Etc::trusted "trusted.gpg";
-Dir::Etc::trustedparts "trusted.gpg.d";
-Dir::Bin "";
-Dir::Bin::methods "/usr/lib/apt/methods";
-Dir::Bin::solvers "";
-Dir::Bin::solvers:: "/usr/lib/apt/solvers";
-Dir::Bin::planners "";
-Dir::Bin::planners:: "/usr/lib/apt/planners";
-Dir::Bin::dpkg "/usr/bin/dpkg";
-Dir::Bin::gzip "/bin/gzip";
-Dir::Bin::bzip2 "/bin/bzip2";
-Dir::Bin::xz "/usr/bin/xz";
-Dir::Bin::lz4 "/usr/bin/lz4";
-Dir::Bin::zstd "/usr/bin/zstd";
-Dir::Bin::lzma "/usr/bin/xz";
-Dir::Media "";
-Dir::Media::MountPath "/media/apt";
-Dir::Log "var/log/apt";
-Dir::Log::Terminal "term.log";
-Dir::Log::History "history.log";
-Dir::Log::Planner "eipp.log.xz";
-Dir::Ignore-Files-Silently "";
-Dir::Ignore-Files-Silently:: "~$";
-Dir::Ignore-Files-Silently:: "\.disabled$";
-Dir::Ignore-Files-Silently:: "\.bak$";
-Dir::Ignore-Files-Silently:: "\.dpkg-[a-z]+$";
-Dir::Ignore-Files-Silently:: "\.ucf-[a-z]+$";
-Dir::Ignore-Files-Silently:: "\.save$";
-Dir::Ignore-Files-Silently:: "\.orig$";
-Dir::Ignore-Files-Silently:: "\.distUpgrade$";
-Acquire "";
-Acquire::AllowInsecureRepositories "0";
-Acquire::AllowWeakRepositories "0";
-Acquire::AllowDowngradeToInsecureRepositories "0";
-Acquire::cdrom "";
-Acquire::cdrom::mount "/media/cdrom/";
-Acquire::IndexTargets "";
-Acquire::IndexTargets::deb "";
-Acquire::IndexTargets::deb::Packages "";
-Acquire::IndexTargets::deb::Packages::MetaKey "$(COMPONENT)/binary-$(ARCHITECTURE)/Packages";
-Acquire::IndexTargets::deb::Packages::flatMetaKey "Packages";
-Acquire::IndexTargets::deb::Packages::ShortDescription "Packages";
-Acquire::IndexTargets::deb::Packages::Description "$(RELEASE)/$(COMPONENT) $(ARCHITECTURE) Packages";
-Acquire::IndexTargets::deb::Packages::flatDescription "$(RELEASE) Packages";
-Acquire::IndexTargets::deb::Packages::Optional "0";
-Acquire::IndexTargets::deb::Translations "";
-Acquire::IndexTargets::deb::Translations::MetaKey "$(COMPONENT)/i18n/Translation-$(LANGUAGE)";
-Acquire::IndexTargets::deb::Translations::flatMetaKey "$(LANGUAGE)";
-Acquire::IndexTargets::deb::Translations::ShortDescription "Translation-$(LANGUAGE)";
-Acquire::IndexTargets::deb::Translations::Description "$(RELEASE)/$(COMPONENT) Translation-$(LANGUAGE)";
-Acquire::IndexTargets::deb::Translations::flatDescription "$(RELEASE) Translation-$(LANGUAGE)";
-Acquire::IndexTargets::deb-src "";
-Acquire::IndexTargets::deb-src::Sources "";
-Acquire::IndexTargets::deb-src::Sources::MetaKey "$(COMPONENT)/source/Sources";
-Acquire::IndexTargets::deb-src::Sources::flatMetaKey "Sources";
-Acquire::IndexTargets::deb-src::Sources::ShortDescription "Sources";
-Acquire::IndexTargets::deb-src::Sources::Description "$(RELEASE)/$(COMPONENT) Sources";
-Acquire::IndexTargets::deb-src::Sources::flatDescription "$(RELEASE) Sources";
-Acquire::IndexTargets::deb-src::Sources::Optional "0";
-Acquire::Changelogs "";
-Acquire::Changelogs::URI "";
-Acquire::Changelogs::URI::Origin "";
-Acquire::Changelogs::URI::Origin::Debian "https://metadata.ftp-master.debian.org/changelogs/@CHANGEPATH@_changelog";
-Acquire::Changelogs::URI::Origin::Ubuntu "https://changelogs.ubuntu.com/changelogs/pool/@CHANGEPATH@/changelog";
-Acquire::Changelogs::AlwaysOnline "";
-Acquire::Changelogs::AlwaysOnline::Origin "";
-Acquire::Changelogs::AlwaysOnline::Origin::Ubuntu "1";
-Acquire::Snapshots "";
-Acquire::Snapshots::URI "";
-Acquire::Snapshots::URI::Origin "";
-Acquire::Snapshots::URI::Origin::Debian "https://snapshot.debian.org/archive/debian/@SNAPSHOTID@/";
-Acquire::Snapshots::URI::Origin::Ubuntu "https://snapshot.ubuntu.com/ubuntu/@SNAPSHOTID@/";
-Acquire::Snapshots::URI::Override "";
-Acquire::Snapshots::URI::Override::Label "";
-Acquire::Snapshots::URI::Override::Label::Debian-Security "https://snapshot.debian.org/archive/debian-security/@SNAPSHOTID@/";
-Acquire::Snapshots::URI::Host "";
-Acquire::Snapshots::URI::Host::archive.ubuntu.com "https://snapshot.ubuntu.com/@PATH@/@SNAPSHOTID@/";
-Acquire::Snapshots::URI::Host::deb.debian.org "https://snapshot.debian.org/archive/@PATH@/@SNAPSHOTID@/";
-Acquire::Snapshots::URI::Host::.archive.ubuntu.com "https://snapshot.ubuntu.com/@PATH@/@SNAPSHOTID@/";
-Acquire::Snapshots::URI::Host::security.ubuntu.com "https://snapshot.ubuntu.com/@PATH@/@SNAPSHOTID@/";
-Acquire::Snapshots::URI::Host::ppa.launchpadcontent.net "https://snapshot.ppa.launchpadcontent.net/@PATH@/@SNAPSHOTID@/";
-Acquire::Snapshots::URI::Host::ppa.launchpad.net "https://snapshot.ppa.launchpadcontent.net/@PATH@/@SNAPSHOTID@/";
-Acquire::Languages "";
-Acquire::Languages:: "en_IN";
-Acquire::Languages:: "en";
-Acquire::Languages:: "none";
-Acquire::CompressionTypes "";
-Acquire::CompressionTypes::xz "xz";
-Acquire::CompressionTypes::bz2 "bzip2";
-Acquire::CompressionTypes::lzma "lzma";
-Acquire::CompressionTypes::gz "gzip";
-Acquire::CompressionTypes::lz4 "lz4";
-Acquire::CompressionTypes::zst "zstd";
-DPkg "";
-DPkg::Path "/usr/sbin:/usr/bin:/sbin:/bin";
-Binary "apt-config";
-Binary::apt "";
-Binary::apt::APT "";
-Binary::apt::APT::Color "1";
-Binary::apt::APT::Cache "";
-Binary::apt::APT::Cache::Show "";
-Binary::apt::APT::Cache::Show::Version "2";
-Binary::apt::APT::Cache::AllVersions "0";
-Binary::apt::APT::Cache::ShowVirtuals "1";
-Binary::apt::APT::Cache::Search "";
-Binary::apt::APT::Cache::Search::Version "2";
-Binary::apt::APT::Cache::ShowDependencyType "1";
-Binary::apt::APT::Cache::ShowVersion "1";
-Binary::apt::APT::Get "";
-Binary::apt::APT::Get::Upgrade-Allow-New "1";
-Binary::apt::APT::Get::Update "";
-Binary::apt::APT::Get::Update::InteractiveReleaseInfoChanges "1";
-Binary::apt::APT::Cmd "";
-Binary::apt::APT::Cmd::Show-Update-Stats "1";
-Binary::apt::APT::Cmd::Pattern-Only "1";
-Binary::apt::APT::Keep-Downloaded-Packages "0";
-Binary::apt::DPkg "";
-Binary::apt::DPkg::Progress-Fancy "1";
-Binary::apt::DPkg::Lock "";
-Binary::apt::DPkg::Lock::Timeout "120";
-"####;
+/// pkgInitConfig ops — applied before any config file is read.
+pub const INIT_OPS: &[(&str, &str, bool)] = &[
+    ("APT::Architecture", "@ARCH@", true),
+    ("APT::Build-Essential::", "build-essential", false),
+    ("APT::Install-Recommends", "1", true),
+    ("APT::Install-Suggests", "0", true),
+    ("APT::Key::Assert-Pubkey-Algo", ">=rsa1024,ed25519,ed448,nistp256,nistp384,nistp512,brainpoolP256r1,brainpoolP320r1,brainpoolP384r1,brainpoolP512r1,secp256k1", true),
+    ("APT::Key::Assert-Pubkey-Algo::Next", ">=rsa2048,ed25519,ed448,nistp256,nistp384,nistp512", true),
+    ("APT::Key::Assert-Pubkey-Algo::Future", ">=rsa3072,ed25519,ed448", true),
+    ("Dir", "/", true),
+    ("Dir::State", "var/lib/apt", true),
+    ("Dir::State::lists", "lists/", true),
+    ("Dir::State::cdroms", "cdroms.list", true),
+    ("Dir::Cache", "var/cache/apt", true),
+    ("Dir::Cache::archives", "archives/", true),
+    ("Dir::Cache::srcpkgcache", "srcpkgcache.bin", true),
+    ("Dir::Cache::pkgcache", "pkgcache.bin", true),
+    ("Dir::Etc", "etc/apt", true),
+    ("Dir::Etc::sourcelist", "sources.list", true),
+    ("Dir::Etc::sourceparts", "sources.list.d", true),
+    ("Dir::Etc::main", "apt.conf", true),
+    ("Dir::Etc::netrc", "auth.conf", true),
+    ("Dir::Etc::netrcparts", "auth.conf.d", true),
+    ("Dir::Etc::parts", "apt.conf.d", true),
+    ("Dir::Etc::preferences", "preferences", true),
+    ("Dir::Etc::preferencesparts", "preferences.d", true),
+    ("Dir::Etc::trusted", "trusted.gpg", true),
+    ("Dir::Etc::trustedparts", "trusted.gpg.d", true),
+    ("Dir::Bin::methods", "/usr/lib/apt/methods", true),
+    ("Dir::Bin::solvers::", "/usr/lib/apt/solvers", true),
+    ("Dir::Bin::planners::", "/usr/lib/apt/planners", true),
+    ("Dir::Media::MountPath", "/media/apt", true),
+    ("Dir::Log", "var/log/apt", true),
+    ("Dir::Log::Terminal", "term.log", true),
+    ("Dir::Log::History", "history.log", true),
+    ("Dir::Log::Planner", "eipp.log.xz", true),
+    ("Dir::Ignore-Files-Silently::", "~$", false),
+    ("Dir::Ignore-Files-Silently::", "\\.disabled$", false),
+    ("Dir::Ignore-Files-Silently::", "\\.bak$", false),
+    ("Dir::Ignore-Files-Silently::", "\\.dpkg-[a-z]+$", false),
+    ("Dir::Ignore-Files-Silently::", "\\.ucf-[a-z]+$", false),
+    ("Dir::Ignore-Files-Silently::", "\\.save$", false),
+    ("Dir::Ignore-Files-Silently::", "\\.orig$", false),
+    ("Dir::Ignore-Files-Silently::", "\\.distUpgrade$", false),
+    ("Acquire::AllowInsecureRepositories", "0", true),
+    ("Acquire::AllowWeakRepositories", "0", true),
+    ("Acquire::AllowDowngradeToInsecureRepositories", "0", true),
+    ("Acquire::cdrom::mount", "/media/cdrom/", true),
+    ("APT::Sandbox::User", "_apt", true),
+    ("Acquire::IndexTargets::deb::Packages::MetaKey", "$(COMPONENT)/binary-$(ARCHITECTURE)/Packages", true),
+    ("Acquire::IndexTargets::deb::Packages::flatMetaKey", "Packages", true),
+    ("Acquire::IndexTargets::deb::Packages::ShortDescription", "Packages", true),
+    ("Acquire::IndexTargets::deb::Packages::Description", "$(RELEASE)/$(COMPONENT) $(ARCHITECTURE) Packages", true),
+    ("Acquire::IndexTargets::deb::Packages::flatDescription", "$(RELEASE) Packages", true),
+    ("Acquire::IndexTargets::deb::Packages::Optional", "0", true),
+    ("Acquire::IndexTargets::deb::Translations::MetaKey", "$(COMPONENT)/i18n/Translation-$(LANGUAGE)", true),
+    ("Acquire::IndexTargets::deb::Translations::flatMetaKey", "$(LANGUAGE)", true),
+    ("Acquire::IndexTargets::deb::Translations::ShortDescription", "Translation-$(LANGUAGE)", true),
+    ("Acquire::IndexTargets::deb::Translations::Description", "$(RELEASE)/$(COMPONENT) Translation-$(LANGUAGE)", true),
+    ("Acquire::IndexTargets::deb::Translations::flatDescription", "$(RELEASE) Translation-$(LANGUAGE)", true),
+    ("Acquire::IndexTargets::deb-src::Sources::MetaKey", "$(COMPONENT)/source/Sources", true),
+    ("Acquire::IndexTargets::deb-src::Sources::flatMetaKey", "Sources", true),
+    ("Acquire::IndexTargets::deb-src::Sources::ShortDescription", "Sources", true),
+    ("Acquire::IndexTargets::deb-src::Sources::Description", "$(RELEASE)/$(COMPONENT) Sources", true),
+    ("Acquire::IndexTargets::deb-src::Sources::flatDescription", "$(RELEASE) Sources", true),
+    ("Acquire::IndexTargets::deb-src::Sources::Optional", "0", true),
+    ("Acquire::Changelogs::URI::Origin::Debian", "https://metadata.ftp-master.debian.org/changelogs/@CHANGEPATH@_changelog", true),
+    ("Acquire::Changelogs::URI::Origin::Ubuntu", "https://changelogs.ubuntu.com/changelogs/pool/@CHANGEPATH@/changelog", true),
+    ("Acquire::Changelogs::AlwaysOnline::Origin::Ubuntu", "1", true),
+    ("Acquire::Snapshots::URI::Origin::Debian", "https://snapshot.debian.org/archive/debian/@SNAPSHOTID@/", true),
+    ("Acquire::Snapshots::URI::Override::Label::Debian-Security", "https://snapshot.debian.org/archive/debian-security/@SNAPSHOTID@/", true),
+    ("Acquire::Snapshots::URI::Origin::Ubuntu", "https://snapshot.ubuntu.com/ubuntu/@SNAPSHOTID@/", true),
+    ("Acquire::Snapshots::URI::Host::archive.ubuntu.com", "https://snapshot.ubuntu.com/@PATH@/@SNAPSHOTID@/", true),
+    ("Acquire::Snapshots::URI::Host::deb.debian.org", "https://snapshot.debian.org/archive/@PATH@/@SNAPSHOTID@/", true),
+    ("Acquire::Snapshots::URI::Host::.archive.ubuntu.com", "https://snapshot.ubuntu.com/@PATH@/@SNAPSHOTID@/", true),
+    ("Acquire::Snapshots::URI::Host::security.ubuntu.com", "https://snapshot.ubuntu.com/@PATH@/@SNAPSHOTID@/", true),
+    ("Acquire::Snapshots::URI::Host::ppa.launchpadcontent.net", "https://snapshot.ppa.launchpadcontent.net/@PATH@/@SNAPSHOTID@/", true),
+    ("Acquire::Snapshots::URI::Host::ppa.launchpad.net", "https://snapshot.ppa.launchpadcontent.net/@PATH@/@SNAPSHOTID@/", true),
+    ("DPkg::Path", "/usr/sbin:/usr/bin:/sbin:/bin", true),
+];
+
+/// BinarySpecificConfiguration ops for apt-config — applied after the
+/// pkgInitConfig file reads, before command-line option parsing.
+pub const BINARY_OPS: &[(&str, &str, bool)] = &[
+    ("Binary::apt::APT::Color", "@NO_COLOR@", true),
+    ("Binary::apt::APT::Cache::Show::Version", "2", true),
+    ("Binary::apt::APT::Cache::AllVersions", "0", true),
+    ("Binary::apt::APT::Cache::ShowVirtuals", "1", true),
+    ("Binary::apt::APT::Cache::Search::Version", "2", true),
+    ("Binary::apt::APT::Cache::ShowDependencyType", "1", true),
+    ("Binary::apt::APT::Cache::ShowVersion", "1", true),
+    ("Binary::apt::APT::Get::Upgrade-Allow-New", "1", true),
+    ("Binary::apt::APT::Cmd::Show-Update-Stats", "1", true),
+    ("Binary::apt::DPkg::Progress-Fancy", "1", true),
+    ("Binary::apt::APT::Keep-Downloaded-Packages", "0", true),
+    (
+        "Binary::apt::APT::Get::Update::InteractiveReleaseInfoChanges",
+        "1",
+        true,
+    ),
+    ("Binary::apt::APT::Cmd::Pattern-Only", "1", true),
+    ("Binary::apt::Dpkg::Lock::Timeout", "@TTY@", true),
+    ("Binary", "@BINARY@", false),
+];
+// "@NO_COLOR@"/"@TTY@"/"@BINARY@" are resolved by the driver.
+
+/// debSystem::Initialize ops — applied after command-line parsing.
+/// `Dir::State::status` is set by the driver only when absent, to the
+/// computed dpkg status location.
+pub const SYSTEM_OPS: &[(&str, &str, bool)] = &[
+    ("Dir::State::extended_states", "extended_states", true),
+    ("Dir::Bin::dpkg", "/usr/bin/dpkg", true),
+];

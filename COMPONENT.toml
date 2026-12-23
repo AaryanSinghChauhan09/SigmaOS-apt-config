@@ -4,6 +4,7 @@ tier = 2
 stability = "beta"
 language = "rust"
 description = "apt.conf-style scoped config parser (Dir::Etc:: keys, lists, comments) with get/set/dump."
+license = "GPL-3.0-or-later"
 upstream = []
 
 [contract]

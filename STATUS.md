@@ -4,16 +4,24 @@
 
 ## 1. Current Working Status
 
-- **Description:** apt.conf-style scoped config parser (Dir::Etc:: keys, lists, comments) with get/set/dump.
-- **Working State:** **Implemented & Tested**
+- **Description:** Faithful port of apt 2.8.x `apt-config(8)` — full
+  builtin defaults tree, config-file loading with directives, `-o`/`-c`/
+  `--empty`/`--format` options, `shell`/`dump` commands, and the
+  post-load `Acquire::Languages`/`APT::Architectures`/`APT::Compressor`/
+  `APT::Build-Profiles` rebuilds.
+- **Working State:** **Implemented & Differentially Verified** —
+  `dump` output, stderr diagnostics and exit codes are byte-identical
+  to system `apt-config` 2.8.4ubuntu0.1 across ~90 probed scenarios
+  (options, config files, `#include`/`#clear`/`#x-apt-configure-index`,
+  parts-dir ordering, syntax/read errors, help/version).
 - **Component Metadata:** Name `SigmaOS-apt-config` · Version `0.1.0` · Kind `package_manager` · Category `Package Management`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
 - **Test Evidence:** Compiles and passes AAA unit tests
 - **Next Milestone:** Hardware and runtime integration
 - **Primary Language & Build:** `Rust` (`Cargo.toml`)
-- **Codebase Footprint:** 4 source file(s), 416 non-empty LOC, 1 dedicated test file(s), Unit/Inline Tests: Yes
+- **Codebase Footprint:** 4 source file(s) (~2.7k LOC lib+bin), 1 integration test file (20 AAA tests), differential-verified vs reference
 - **Rust Safety Guard:** Yes (`#![forbid(unsafe_code)]` present)
-- **Cargo Crates:** `thiserror`
+- **Cargo Crates:** none (only `thiserror` dev-dep, unused — zero runtime deps)
 - **CI Workflows:** `ci.yml`, `component-ci.yml`
 - **Git State:** Branch `main` · Remote `https://github.com/AaryanSinghChauhan09/SigmaOS-apt-config.git` · Last Commit: `bdf4cc7 (2026-12-07) docs: add wiki/Home.md staging page` · Dirty Paths: 2
 

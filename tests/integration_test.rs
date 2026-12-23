@@ -1,16 +1,13 @@
 //! Integration tests for the `apt-config` CLI — AAA pattern.
+//! Mirrors real `apt-config(8)` semantics: `shell`/`dump` commands,
+//! `-o`/`-c`/`--empty`/`--format` options, `E:`/`W:` diagnostics,
+//! exit code 100 on errors.
 
 use std::path::PathBuf;
 use std::process::Command;
 
 fn bin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_apt-config"))
-}
-
-fn cfg_file(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("aptcfg-it-{}-{}", tag, std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("apt.conf")
 }
 
 fn run(args: &[&str]) -> std::process::Output {
@@ -21,98 +18,252 @@ fn stdout(o: &std::process::Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
-#[test]
-fn set_get_dump_roundtrip() {
-    // Arrange
-    let f = cfg_file("roundtrip");
-    let f = f.to_str().unwrap();
+fn stderr(o: &std::process::Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
 
-    // Act: set two keys
-    assert!(run(&[
-        "--file",
-        f,
-        "set",
-        "Dir::Etc::SourceList",
-        "/etc/apt/sources.list"
-    ])
-    .status
-    .success());
-    assert!(run(&["--file", f, "set", "Debug::NoLocking", "1"])
-        .status
-        .success());
-
-    // Assert: get returns quoted scalar; dump lists both keys sorted
-    let out = stdout(&run(&["--file", f, "get", "Dir::Etc::SourceList"]));
-    assert_eq!(out.trim(), "\"/etc/apt/sources.list\"");
-    let out = stdout(&run(&["--file", f, "dump"]));
-    assert!(out.contains("Dir::Etc::SourceList"), "{out}");
-    assert!(out.contains("Debug::NoLocking"), "{out}");
-    let out = stdout(&run(&["--file", f, "list"]));
-    assert!(out.contains("Debug::NoLocking"), "{out}");
+fn temp_conf(tag: &str, body: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("aptcfg-it-{}-{}", tag, std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("test.conf");
+    std::fs::write(&f, body).unwrap();
+    f
 }
 
 #[test]
-fn get_is_case_insensitive() {
-    // Arrange
-    let f = cfg_file("case");
-    let f = f.to_str().unwrap();
-    run(&["--file", f, "set", "APT::Keep-Downloaded-Packages", "true"]);
-
-    // Act + Assert
-    let out = stdout(&run(&["--file", f, "get", "apt::keep-downloaded-packages"]));
-    assert_eq!(out.trim(), "\"true\"");
-}
-
-#[test]
-fn unset_removes_key() {
-    // Arrange
-    let f = cfg_file("unset");
-    let f = f.to_str().unwrap();
-    run(&["--file", f, "set", "Foo::Bar", "baz"]);
-
-    // Act
-    assert!(run(&["--file", f, "unset", "Foo::Bar"]).status.success());
+fn shell_prints_quoted_pairs() {
+    // Arrange + Act
+    let o = run(&["-o", "Foo::Bar=baz qux", "shell", "FOO", "Foo::Bar"]);
 
     // Assert
-    let o = run(&["--file", f, "get", "Foo::Bar"]);
-    assert!(!o.status.success());
-    assert!(String::from_utf8_lossy(&o.stderr).contains("key not set"));
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(stdout(&o), "FOO='baz qux'\n");
 }
 
 #[test]
-fn missing_file_reads_as_empty_config() {
-    // Arrange: path that does not exist
-    let f = cfg_file("missing").with_file_name("nonexistent.conf");
+fn shell_quotes_single_quotes() {
+    // Arrange + Act
+    let o = run(&["-o", "Foo::Bar=it's", "shell", "FOO", "Foo::Bar"]);
+
+    // Assert
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(stdout(&o), "FOO='it'\\''s'\n");
+}
+
+#[test]
+fn shell_missing_key_prints_nothing() {
+    // Arrange + Act: key does not exist → no output line.
+    let o = run(&["shell", "FOO", "Foo::NoSuchKey999"]);
+
+    // Assert
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(stdout(&o).is_empty());
+}
+
+#[test]
+fn shell_odd_arguments_error() {
+    // Arrange + Act
+    let o = run(&["shell", "FOO"]);
+
+    // Assert
+    assert_eq!(o.status.code(), Some(100));
+    assert!(
+        stderr(&o).contains("Arguments not in pairs"),
+        "{}",
+        stderr(&o)
+    );
+}
+
+#[test]
+fn dump_lists_option_set_keys() {
+    // Arrange + Act
+    let o = run(&["-o", "Foo::Bar=baz", "dump"]);
+
+    // Assert: default dump format `%F "%v";`
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(stdout(&o).contains("Foo::Bar \"baz\";"), "{}", stdout(&o));
+}
+
+#[test]
+fn dump_pattern_limits_output() {
+    // Arrange + Act
+    let o = run(&["-o", "Foo::Bar=baz", "-o", "Other::Thing=1", "dump", "Foo"]);
+
+    // Assert: pattern names a subtree root.
+    assert!(o.status.success(), "{}", stderr(&o));
+    let out = stdout(&o);
+    assert!(out.contains("Foo::Bar"), "{out}");
+    assert!(!out.contains("Other::Thing"), "{out}");
+}
+
+#[test]
+fn dump_empty_and_format_options() {
+    // Arrange + Act: --empty=false suppresses empty-value nodes;
+    // --format changes the record format.
+    let o = run(&[
+        "--empty=false",
+        "--format=%F=%v\n",
+        "-o",
+        "Foo::Bar=baz",
+        "dump",
+        "Foo",
+    ]);
+
+    // Assert
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(stdout(&o).contains("Foo::Bar=baz"), "{}", stdout(&o));
+    assert!(!stdout(&o).contains("Foo::Bar;"), "{}", stdout(&o));
+}
+
+#[test]
+fn option_requires_equals() {
+    // Arrange + Act: `-o` consumes the next argv element as its argument.
+    let o = run(&["-o", "Foo::Bar", "dump"]);
+
+    // Assert
+    assert_eq!(o.status.code(), Some(100));
+    assert!(stderr(&o).contains("must have an =<val>"), "{}", stderr(&o));
+}
+
+#[test]
+fn option_attached_equals_form() {
+    // Arrange + Act: `-oFoo::Bar=baz` and `-o=Foo::Bar=baz` both work.
+    let o1 = run(&["-oFoo::Bar=baz", "shell", "X", "Foo::Bar"]);
+    let o2 = run(&["-o=Foo::Bar=baz", "shell", "X", "Foo::Bar"]);
+
+    // Assert
+    assert_eq!(stdout(&o1), "X='baz'\n");
+    assert_eq!(stdout(&o2), "X='baz'\n");
+}
+
+#[test]
+fn config_file_loads_values() {
+    // Arrange
+    let f = temp_conf("load", "Foo::FromFile \"hello world\";\n");
     let f = f.to_str().unwrap();
 
-    // Act + Assert: dump succeeds with empty output
-    let o = run(&["--file", f, "dump"]);
-    assert!(o.status.success());
-    assert!(stdout(&o).is_empty());
+    // Act
+    let o = run(&["-c", f, "shell", "X", "Foo::FromFile"]);
+
+    // Assert
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(stdout(&o), "X='hello world'\n");
+}
+
+#[test]
+fn missing_config_file_warns_and_fails() {
+    // Arrange + Act
+    let o = run(&["-c", "/nonexistent/apt.conf", "dump"]);
+
+    // Assert
+    assert_eq!(o.status.code(), Some(100));
+    assert!(
+        stderr(&o).contains("Unable to read /nonexistent/apt.conf"),
+        "{}",
+        stderr(&o)
+    );
+}
+
+#[test]
+fn syntax_error_exits_100() {
+    // Arrange
+    let f = temp_conf("syntax", "Foo::Bar \"unterminated\n");
+    let f = f.to_str().unwrap();
+
+    // Act
+    let o = run(&["-c", f, "dump"]);
+
+    // Assert
+    assert_eq!(o.status.code(), Some(100));
+    assert!(stderr(&o).contains("Syntax error"), "{}", stderr(&o));
+}
+
+#[test]
+fn keys_are_case_insensitive() {
+    // Arrange + Act
+    let o = run(&[
+        "-o",
+        "APT::Keep-Downloaded-Packages=true",
+        "shell",
+        "X",
+        "apt::keep-downloaded-packages",
+    ]);
+
+    // Assert
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(stdout(&o), "X='true'\n");
+}
+
+#[test]
+fn invalid_operation_exits_100() {
+    // Arrange + Act
+    let o = run(&["bogus"]);
+
+    // Assert
+    assert_eq!(o.status.code(), Some(100));
+    assert!(
+        stderr(&o).contains("Invalid operation bogus"),
+        "{}",
+        stderr(&o)
+    );
 }
 
 #[test]
 fn help_exits_zero_on_stdout() {
     let o = run(&["--help"]);
     assert_eq!(o.status.code(), Some(0));
-    assert!(stdout(&o).contains("usage: apt-config"));
-    assert!(o.stderr.is_empty());
+    assert!(stdout(&o).contains("Usage: apt-config"));
 }
 
 #[test]
-fn usage_errors_exit_nonzero() {
-    assert_eq!(run(&[]).status.code(), Some(2));
-    assert_eq!(run(&["bogus"]).status.code(), Some(2));
-    assert_eq!(run(&["--file"]).status.code(), Some(1));
-    let f = cfg_file("usage");
-    assert_eq!(
-        run(&["--file", f.to_str().unwrap(), "get"]).status.code(),
-        Some(2)
+fn version_exits_zero() {
+    // Reference prints the APT suite version: "apt 2.8.4 (amd64)".
+    let o = run(&["--version"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(stdout(&o).starts_with("apt "), "{}", stdout(&o));
+}
+
+#[test]
+fn no_command_exits_1_with_help() {
+    let o = run(&[]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stdout(&o).contains("Usage: apt-config"));
+}
+
+#[test]
+fn unknown_option_exits_100() {
+    // Arrange + Act
+    let o = run(&["--definitely-not-an-option", "dump"]);
+
+    // Assert
+    assert_eq!(o.status.code(), Some(100));
+    assert!(stderr(&o).contains("not understood"), "{}", stderr(&o));
+}
+
+#[test]
+fn double_dash_ends_options() {
+    // Arrange + Act: `--` makes the rest operands.
+    let o = run(&["--", "-o", "Foo::Bar=baz"]);
+
+    // Assert: first operand "-o" is an invalid operation.
+    assert_eq!(o.status.code(), Some(100));
+    assert!(
+        stderr(&o).contains("Invalid operation -o"),
+        "{}",
+        stderr(&o)
     );
-    assert_eq!(
-        run(&["--file", f.to_str().unwrap(), "set", "onlykey"])
-            .status
-            .code(),
-        Some(2)
+}
+
+#[test]
+fn dump_default_includes_builtin_defaults() {
+    // Arrange + Act: real apt-config always dumps the builtin tree.
+    let o = run(&["dump", "APT::Install-Recommends"]);
+
+    // Assert
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(
+        stdout(&o).contains("APT::Install-Recommends"),
+        "{}",
+        stdout(&o)
     );
 }
