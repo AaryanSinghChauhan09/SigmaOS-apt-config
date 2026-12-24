@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** Faithful port of apt 2.8.x `apt-config(8)` — full
+- **Description:** apt.conf-style scoped config parser (Dir::Etc:: keys, lists, comments) with get/set/dump.
   builtin defaults tree, config-file loading with directives, `-o`/`-c`/
   `--empty`/`--format` options, `shell`/`dump` commands, and the
   post-load `Acquire::Languages`/`APT::Architectures`/`APT::Compressor`/
